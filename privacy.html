@@ -41,7 +41,7 @@
       Privacy <span class="red-accent">Policy</span>
     </h1>
     <p class="text-neutral-400 text-xs sm:text-sm max-w-lg mx-auto">
-      MicroNothing Clock for Android &middot; Last updated: October 28, 2026
+      MicroNothing Clock for Android &middot; Last updated: November 30, 2026
     </p>
   </header>
 
@@ -57,7 +57,7 @@
         <strong>MicroNothing Clock</strong> is built with a privacy-first, on-device architecture. We believe your personal schedule, to-dos, and ambient clock data belong strictly to you.
       </p>
       <p class="text-neutral-400 text-xs sm:text-sm">
-        The app does not operate remote user tracking servers, does not maintain user accounts on proprietary databases, does not sell or share personal data with third parties, and does not serve behavioral advertisements.
+        The app does not operate remote user tracking servers, does not maintain user accounts on proprietary databases, does not sell or share personal or sensitive user data with third parties, does not use Google user data for AI/ML model training, and does not serve behavioral advertisements.
       </p>
     </section>
 
@@ -81,10 +81,27 @@
       </div>
     </section>
 
-    <!-- Section 3: Device Calendar Data -->
+    <!-- Section 3: Data Protection Mechanisms & Security Controls for Sensitive Data -->
     <section class="bg-neutral-950/90 rounded-2xl p-6 sm:p-8 card-border backdrop-blur-md">
       <h2 class="text-lg font-bold text-white uppercase tracking-wider mb-3 flex items-center gap-2">
-        <span class="text-red-accent">03.</span> Device Calendar Data
+        <span class="text-red-accent">03.</span> Data Protection Mechanisms &amp; Security Controls for Sensitive Data
+      </h2>
+      <p class="mb-3">
+        We implement strict technical and organizational security mechanisms to protect your sensitive Google User Data (including Google Tasks data, OAuth 2.0 tokens, and local calendar information) against unauthorized access, disclosure, alteration, or destruction:
+      </p>
+      <ul class="list-disc list-inside space-y-2.5 text-xs sm:text-sm text-neutral-300 pl-2">
+        <li><strong>Encryption in Transit (HTTPS / TLS 1.2+):</strong> All network communications between the MicroNothing Clock application on your Android device and Google's APIs (<code class="text-xs bg-neutral-900 px-1 py-0.5 rounded text-neutral-300">https://tasks.googleapis.com</code>) are strictly encrypted in transit using industry-standard HTTPS and Transport Layer Security (TLS 1.2 / TLS 1.3) cryptographic protocols. Unencrypted HTTP traffic is disabled.</li>
+        <li><strong>Encryption at Rest &amp; OS Sandboxing:</strong> All cached Google Tasks data is stored exclusively inside Android's private, OS-enforced application sandbox (<code class="text-xs bg-neutral-900 px-1 py-0.5 rounded text-neutral-300">Context.MODE_PRIVATE</code>). On modern Android devices (API 26+), this internal storage directory is isolated at the operating system kernel UID level—preventing any other applications from accessing it—and is encrypted at rest using Android's hardware-backed File-Based Encryption (FBE / AES-256).</li>
+        <li><strong>Secure OAuth Credential Handling:</strong> MicroNothing Clock never collects, sees, or stores your Google Account password. Authentication and short-lived OAuth 2.0 access tokens are managed directly through official Google Play Services (<code class="text-xs bg-neutral-900 px-1 py-0.5 rounded text-neutral-300">GoogleAuthUtil</code> / Android AccountManager) within the system's secure credential vault.</li>
+        <li><strong>Strict Access Controls &amp; Zero Server Architecture:</strong> Because all sensitive Google user data is processed and stored strictly locally on the user's physical device without any intermediary backend servers or cloud databases, no developer personnel, contractors, or third parties ever have access to your sensitive data.</li>
+        <li><strong>Data Retention, Revocation &amp; Deletion:</strong> Cached task data is retained locally on your device only while your account remains connected and is overwritten upon each sync. Tapping <strong>"Disconnect"</strong> inside the app immediately deletes and purges all cached task data from device storage. Uninstalling the app or revoking access via <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener" class="underline text-red-accent hover:text-red-400">Google Account Permissions</a> permanently terminates access and removes all local data.</li>
+      </ul>
+    </section>
+
+    <!-- Section 4: Device Calendar Data -->
+    <section class="bg-neutral-950/90 rounded-2xl p-6 sm:p-8 card-border backdrop-blur-md">
+      <h2 class="text-lg font-bold text-white uppercase tracking-wider mb-3 flex items-center gap-2">
+        <span class="text-red-accent">04.</span> Device Calendar Data
       </h2>
       <p class="mb-3">
         If you grant the standard Android <code class="text-xs bg-neutral-900 px-2 py-0.5 rounded border border-neutral-800 text-neutral-200">READ_CALENDAR</code> permission, MicroNothing Clock reads your device's local calendar database (<code class="text-xs bg-neutral-900 px-1 py-0.5 rounded text-neutral-300">CalendarContract</code>) to detect upcoming events today and calculate start time countdowns.
@@ -94,43 +111,43 @@
       </p>
     </section>
 
-    <!-- Section 4: Location & Weather Data -->
+    <!-- Section 5: Location & Weather Data -->
     <section class="bg-neutral-950/90 rounded-2xl p-6 sm:p-8 card-border backdrop-blur-md">
       <h2 class="text-lg font-bold text-white uppercase tracking-wider mb-3 flex items-center gap-2">
-        <span class="text-red-accent">04.</span> Location & Weather Information
+        <span class="text-red-accent">05.</span> Location & Weather Information
       </h2>
       <p class="mb-3">
         When Live Weather is enabled, the app requests coarse/approximate location (<code class="text-xs bg-neutral-900 px-2 py-0.5 rounded border border-neutral-800 text-neutral-200">ACCESS_COARSE_LOCATION</code>) to determine your local latitude and longitude.
       </p>
       <p class="text-neutral-400 text-xs sm:text-sm">
-        These coordinates are used solely to query current temperature and weather conditions from open weather endpoints (e.g. Open-Meteo). Location coordinates are never tracked, stored in location histories, or shared with advertisers.
+        These coordinates are used solely to query current temperature and weather conditions from open weather endpoints (e.g. Open-Meteo over HTTPS). Location coordinates are never tracked, stored in location histories, or shared with advertisers.
       </p>
     </section>
 
-    <!-- Section 5: Exact Alarms & System Permissions -->
+    <!-- Section 6: Exact Alarms & System Permissions -->
     <section class="bg-neutral-950/90 rounded-2xl p-6 sm:p-8 card-border backdrop-blur-md">
       <h2 class="text-lg font-bold text-white uppercase tracking-wider mb-3 flex items-center gap-2">
-        <span class="text-red-accent">05.</span> System Permissions
+        <span class="text-red-accent">06.</span> System Permissions
       </h2>
       <ul class="list-disc list-inside space-y-2 text-xs sm:text-sm text-neutral-300 pl-2">
         <li><strong>SCHEDULE_EXACT_ALARM:</strong> Used to wake the device at the exact minute boundary (:00 seconds) to guarantee the widget digital clock remains perfectly synchronized with system time.</li>
         <li><strong>RECEIVE_BOOT_COMPLETED:</strong> Restores widget alarms and schedules immediately after device reboot.</li>
-        <li><strong>INTERNET & ACCESS_NETWORK_STATE:</strong> Used exclusively to fetch weather forecasts and communicate directly with Google Tasks APIs upon user authorization.</li>
+        <li><strong>INTERNET & ACCESS_NETWORK_STATE:</strong> Used exclusively to fetch weather forecasts and communicate directly with Google Tasks APIs over encrypted HTTPS connections upon user authorization.</li>
       </ul>
     </section>
 
-    <!-- Section 6: Contact Information -->
+    <!-- Section 7: Contact Information -->
     <section class="bg-neutral-950/90 rounded-2xl p-6 sm:p-8 card-border backdrop-blur-md">
       <h2 class="text-lg font-bold text-white uppercase tracking-wider mb-3 flex items-center gap-2">
-        <span class="text-red-accent">06.</span> Developer Contact & Inquiries
+        <span class="text-red-accent">07.</span> Developer Contact & Inquiries
       </h2>
       <p class="mb-3 text-xs sm:text-sm">
-        If you have any questions or feedback regarding this Privacy Policy or your data, please contact:
+        If you have any questions or feedback regarding this Privacy Policy or our data protection practices, please contact:
       </p>
       <div class="p-4 rounded-xl bg-neutral-900 border border-neutral-800 inline-block text-xs sm:text-sm">
         <span class="text-neutral-400">Developer:</span> <strong class="text-white">Evan Sears</strong><br>
         <span class="text-neutral-400">Email:</span> <a href="mailto:evandsears@gmail.com" class="text-red-accent underline hover:text-red-400">evandsears@gmail.com</a><br>
-        <span class="text-neutral-400">Repository:</span> <a href="https://github.com/evandsears/micronothing-clock" target="_blank" rel="noopener" class="text-neutral-300 underline hover:text-white">github.com/evandsears/micronothing-clock</a>
+        <span class="text-neutral-400">Website:</span> <a href="https://micronothing.shmurdaverse.com/" class="text-neutral-300 underline hover:text-white">micronothing.shmurdaverse.com</a>
       </div>
     </section>
 
@@ -140,7 +157,7 @@
   <footer class="max-w-3xl w-full text-center mt-12 pt-6 border-t border-neutral-800 text-xs text-neutral-500 flex flex-col sm:flex-row justify-between items-center gap-4">
     <div>&copy; 2026 MicroNothing Clock. All rights reserved.</div>
     <div class="flex items-center gap-4">
-      <a href="index.html" class="hover:text-neutral-300 transition-colors">Beta Home</a>
+      <a href="index.html" class="hover:text-neutral-300 transition-colors">Home</a>
       <span>&middot;</span>
       <a href="terms.html" class="hover:text-neutral-300 transition-colors">Terms of Service</a>
       <span>&middot;</span>
