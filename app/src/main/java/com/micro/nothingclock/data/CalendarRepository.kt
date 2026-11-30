@@ -61,7 +61,8 @@ class CalendarRepository(private val context: Context) {
     fun getCachedOrDefault(
         fallbackTitle: String,
         fallbackMinutes: Int,
-        includeTasks: Boolean = true
+        includeTasks: Boolean = true,
+        useLiveCalendar: Boolean = true
     ): UpcomingCalendarEvent {
         val now = System.currentTimeMillis()
         val todayKey = getTodayDateKey(now)
@@ -77,28 +78,13 @@ class CalendarRepository(private val context: Context) {
             val effectiveEnd = if (endMillis > beginMillis) endMillis else (beginMillis + 60 * 60 * 1000L)
 
             if (!title.isNullOrEmpty()) {
-                if (!hasEvent) {
-                    return UpcomingCalendarEvent(title, -1L, hasEvent = false, isAllDay = false)
-                }
-                if (isAllDay || isTask) {
-                    return UpcomingCalendarEvent(title, -1L, hasEvent = true, isAllDay = isAllDay, isTask = isTask)
-                }
-                // Timed event:
-                if (now in beginMillis until effectiveEnd) {
-                    // Still currently happening (active between begin and end)
-                    return UpcomingCalendarEvent(
-                        title = title,
-                        minutesUntilStart = 0L,
-                        hasEvent = true,
-                        isAllDay = false,
-                        eventBeginMillis = beginMillis,
-                        eventEndMillis = effectiveEnd
-                    )
-                } else if (beginMillis > now) {
-                    val diff = beginMillis - now
-                    val mins = (diff + 59_999L) / (1000 * 60)
-                    // If cached event is more than 2 hours (120 min) away and tasks are available, prioritize task
-                    if (mins > 120L && includeTasks) {
+                if (isTask) {
+                    if (includeTasks) {
+                        return UpcomingCalendarEvent(title, -1L, hasEvent = true, isAllDay = true, isTask = true)
+                    }
+                } else if (!hasEvent) {
+                    // Before returning a cached open-day placeholder ("ZERO MEETINGS"), check if a Google Task is available
+                    if (includeTasks) {
                         val tasksRepo = TasksRepository(context)
                         val task = if (tasksRepo.isConnected()) tasksRepo.getTopPriorityTask() else null
                         if (task != null) {
@@ -111,16 +97,63 @@ class CalendarRepository(private val context: Context) {
                             )
                         }
                     }
-                    return UpcomingCalendarEvent(
-                        title = title,
-                        minutesUntilStart = mins,
-                        hasEvent = true,
-                        isAllDay = false,
-                        eventBeginMillis = beginMillis,
-                        eventEndMillis = effectiveEnd
-                    )
+                    return UpcomingCalendarEvent(title, -1L, hasEvent = false, isAllDay = false)
+                } else if (useLiveCalendar) {
+                    if (isAllDay) {
+                        // If a Google Task is available, prioritize task over passive all-day event
+                        if (includeTasks) {
+                            val tasksRepo = TasksRepository(context)
+                            val task = if (tasksRepo.isConnected()) tasksRepo.getTopPriorityTask() else null
+                            if (task != null) {
+                                return UpcomingCalendarEvent(
+                                    title = task.title.uppercase(),
+                                    minutesUntilStart = -1L,
+                                    hasEvent = true,
+                                    isAllDay = true,
+                                    isTask = true
+                                )
+                            }
+                        }
+                        return UpcomingCalendarEvent(title, -1L, hasEvent = true, isAllDay = true)
+                    }
+                    // Timed event:
+                    if (now in beginMillis until effectiveEnd) {
+                        // Still currently happening (active between begin and end)
+                        return UpcomingCalendarEvent(
+                            title = title,
+                            minutesUntilStart = 0L,
+                            hasEvent = true,
+                            isAllDay = false,
+                            eventBeginMillis = beginMillis,
+                            eventEndMillis = effectiveEnd
+                        )
+                    } else if (beginMillis > now) {
+                        val diff = beginMillis - now
+                        val mins = (diff + 59_999L) / (1000 * 60)
+                        // If cached event is more than 2 hours (120 min) away and tasks are available, prioritize task
+                        if (mins > 120L && includeTasks) {
+                            val tasksRepo = TasksRepository(context)
+                            val task = if (tasksRepo.isConnected()) tasksRepo.getTopPriorityTask() else null
+                            if (task != null) {
+                                return UpcomingCalendarEvent(
+                                    title = task.title.uppercase(),
+                                    minutesUntilStart = -1L,
+                                    hasEvent = true,
+                                    isAllDay = true,
+                                    isTask = true
+                                )
+                            }
+                        }
+                        return UpcomingCalendarEvent(
+                            title = title,
+                            minutesUntilStart = mins,
+                            hasEvent = true,
+                            isAllDay = false,
+                            eventBeginMillis = beginMillis,
+                            eventEndMillis = effectiveEnd
+                        )
+                    }
                 }
-                // Event has ended
             }
         }
 
@@ -140,14 +173,14 @@ class CalendarRepository(private val context: Context) {
         }
 
         // If permission is granted and cache expired, immediately attempt live fetch
-        if (hasCalendarPermission()) {
+        if (useLiveCalendar && hasCalendarPermission()) {
             try {
-                return getNextUpcomingEvent(fallbackTitle, fallbackMinutes, includeTasks)
+                return getNextUpcomingEvent(fallbackTitle, fallbackMinutes, includeTasks, useLiveCalendar)
             } catch (_: Exception) {}
         }
 
         // No cache for today, day reset, or event expired:
-        return if (!hasCalendarPermission()) {
+        return if (!useLiveCalendar || !hasCalendarPermission()) {
             val isAllDayFallback = fallbackMinutes == -2
             UpcomingCalendarEvent(
                 fallbackTitle,
@@ -179,10 +212,11 @@ class CalendarRepository(private val context: Context) {
     fun getNextUpcomingEvent(
         fallbackTitle: String,
         fallbackMinutes: Int,
-        includeTasks: Boolean = true
+        includeTasks: Boolean = true,
+        useLiveCalendar: Boolean = true
     ): UpcomingCalendarEvent {
         val isAllDayFallback = fallbackMinutes == -2
-        if (!hasCalendarPermission()) {
+        if (!useLiveCalendar || !hasCalendarPermission()) {
             if (includeTasks) {
                 val tasksRepo = TasksRepository(context)
                 val task = if (tasksRepo.isConnected()) tasksRepo.getTopPriorityTask() else null

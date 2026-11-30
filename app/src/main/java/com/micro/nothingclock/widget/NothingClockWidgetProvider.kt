@@ -243,12 +243,12 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
             canvasHeight: Int = 461
         ): RemoteViews {
             val calendarRepo = CalendarRepository(context)
-            val useLiveCal = config.showCalendar && (config.useLiveCalendar || calendarRepo.hasCalendarPermission() || config.includeGoogleTasks)
+            val useLiveCal = config.showCalendar && ((config.useLiveCalendar && calendarRepo.hasCalendarPermission()) || config.includeGoogleTasks)
             val isAllDayFallback = config.fallbackMinutes == -2
             val event = if (!config.showCalendar) {
                 UpcomingCalendarEvent("", -1L, hasEvent = false, isAllDay = false)
             } else if (useLiveCal) {
-                calendarRepo.getCachedOrDefault(config.fallbackEventTitle, config.fallbackMinutes, config.includeGoogleTasks)
+                calendarRepo.getCachedOrDefault(config.fallbackEventTitle, config.fallbackMinutes, config.includeGoogleTasks, config.useLiveCalendar)
             } else {
                 UpcomingCalendarEvent(
                     config.fallbackEventTitle,
@@ -294,11 +294,11 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
 
             val isAllDayFallback = config.fallbackMinutes == -2
             val calendarRepo = CalendarRepository(context)
-            val useLiveCal = config.showCalendar && (config.useLiveCalendar || calendarRepo.hasCalendarPermission() || config.includeGoogleTasks)
+            val useLiveCal = config.showCalendar && ((config.useLiveCalendar && calendarRepo.hasCalendarPermission()) || config.includeGoogleTasks)
             val initialCalendar = if (!config.showCalendar) {
                 UpcomingCalendarEvent("", -1L, hasEvent = false, isAllDay = false)
             } else if (useLiveCal) {
-                calendarRepo.getCachedOrDefault(config.fallbackEventTitle, config.fallbackMinutes, config.includeGoogleTasks)
+                calendarRepo.getCachedOrDefault(config.fallbackEventTitle, config.fallbackMinutes, config.includeGoogleTasks, config.useLiveCalendar)
             } else {
                 UpcomingCalendarEvent(
                     config.fallbackEventTitle,
@@ -335,7 +335,7 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
                         // Immediately query fresh device calendar events
                         val nextEvent = if (useLiveCal) {
                             try {
-                                calendarRepo.getNextUpcomingEvent(config.fallbackEventTitle, config.fallbackMinutes, config.includeGoogleTasks)
+                                calendarRepo.getNextUpcomingEvent(config.fallbackEventTitle, config.fallbackMinutes, config.includeGoogleTasks, config.useLiveCalendar)
                             } catch (e: Exception) {
                                 initialCalendar
                             }
@@ -362,13 +362,15 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
                         }
 
                         val tasksRepo = TasksRepository(context)
-                        if (config.includeGoogleTasks && tasksRepo.isConnected()) {
+                        val shouldSyncTasks = config.includeGoogleTasks && tasksRepo.isConnected() &&
+                            (tasksRepo.getCachedTasks().isEmpty() || System.currentTimeMillis() - tasksRepo.getLastSyncTime() >= 10 * 60 * 1000L)
+                        if (shouldSyncTasks) {
                             try { tasksRepo.syncTasks() } catch (_: Exception) {}
                         }
 
                         val finalEvent = if (config.includeGoogleTasks && useLiveCal) {
                             try {
-                                calendarRepo.getNextUpcomingEvent(config.fallbackEventTitle, config.fallbackMinutes, config.includeGoogleTasks)
+                                calendarRepo.getNextUpcomingEvent(config.fallbackEventTitle, config.fallbackMinutes, config.includeGoogleTasks, config.useLiveCalendar)
                             } catch (_: Exception) {
                                 nextEvent
                             }
@@ -431,11 +433,11 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
 
             val isAllDayFallback = config.fallbackMinutes == -2
             val calendarRepo = CalendarRepository(context)
-            val useLiveCal = config.showCalendar && (config.useLiveCalendar || calendarRepo.hasCalendarPermission() || config.includeGoogleTasks)
+            val useLiveCal = config.showCalendar && ((config.useLiveCalendar && calendarRepo.hasCalendarPermission()) || config.includeGoogleTasks)
             val initialCalendar = if (!config.showCalendar) {
                 UpcomingCalendarEvent("", -1L, hasEvent = false, isAllDay = false)
             } else if (useLiveCal) {
-                calendarRepo.getCachedOrDefault(config.fallbackEventTitle, config.fallbackMinutes, config.includeGoogleTasks)
+                calendarRepo.getCachedOrDefault(config.fallbackEventTitle, config.fallbackMinutes, config.includeGoogleTasks, config.useLiveCalendar)
             } else {
                 UpcomingCalendarEvent(
                     config.fallbackEventTitle,
@@ -476,7 +478,7 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
                         // Immediately query fresh device calendar events
                         val nextEvent = if (useLiveCal) {
                             try {
-                                calendarRepo.getNextUpcomingEvent(config.fallbackEventTitle, config.fallbackMinutes, config.includeGoogleTasks)
+                                calendarRepo.getNextUpcomingEvent(config.fallbackEventTitle, config.fallbackMinutes, config.includeGoogleTasks, config.useLiveCalendar)
                             } catch (e: Exception) {
                                 initialCalendar
                             }
@@ -507,13 +509,15 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
                         }
 
                         val tasksRepo = TasksRepository(context)
-                        if (config.includeGoogleTasks && tasksRepo.isConnected()) {
+                        val shouldSyncTasks = config.includeGoogleTasks && tasksRepo.isConnected() &&
+                            (tasksRepo.getCachedTasks().isEmpty() || System.currentTimeMillis() - tasksRepo.getLastSyncTime() >= 10 * 60 * 1000L)
+                        if (shouldSyncTasks) {
                             try { tasksRepo.syncTasks() } catch (_: Exception) {}
                         }
 
                         val finalEvent = if (config.includeGoogleTasks && useLiveCal) {
                             try {
-                                calendarRepo.getNextUpcomingEvent(config.fallbackEventTitle, config.fallbackMinutes, config.includeGoogleTasks)
+                                calendarRepo.getNextUpcomingEvent(config.fallbackEventTitle, config.fallbackMinutes, config.includeGoogleTasks, config.useLiveCalendar)
                             } catch (_: Exception) {
                                 nextEvent
                             }

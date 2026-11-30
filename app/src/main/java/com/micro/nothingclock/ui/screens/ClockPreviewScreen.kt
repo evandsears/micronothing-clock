@@ -132,6 +132,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.micro.nothingclock.data.AppThemeMode
 import com.micro.nothingclock.data.CalendarRepository
 import com.micro.nothingclock.data.ClockThemePreset
+import com.micro.nothingclock.data.NeedsRemoteConsentException
 import com.micro.nothingclock.data.TasksRepository
 import com.micro.nothingclock.data.UpcomingCalendarEvent
 import com.micro.nothingclock.data.WeatherInfo
@@ -362,6 +363,43 @@ fun ClockPreviewScreen(
     var isTasksConnected by remember { mutableStateOf(tasksRepo.isConnected()) }
     var connectedTasksEmail by remember { mutableStateOf(tasksRepo.getConnectedAccountEmail()) }
     var isTasksSyncing by remember { mutableStateOf(false) }
+    var tasksSyncVersion by remember { mutableStateOf(0) }
+
+    val remoteConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { _ ->
+        coroutineScope.launch {
+            isTasksSyncing = true
+            val retryRes = tasksRepo.syncTasks()
+            isTasksSyncing = false
+            tasksSyncVersion++
+            if (retryRes.isSuccess) {
+                val count = retryRes.getOrNull()?.size ?: 0
+                Toast.makeText(context, "Synced $count tasks", Toast.LENGTH_SHORT).show()
+                sendWidgetRefresh(context)
+            } else {
+                Toast.makeText(context, "Sync issue: ${retryRes.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    // Automatically sync Google Tasks when screen opens or when tasks integration is toggled on
+    LaunchedEffect(isTasksConnected, config.includeGoogleTasks) {
+        if (isTasksConnected && config.includeGoogleTasks) {
+            isTasksSyncing = true
+            val syncRes = tasksRepo.syncTasks()
+            isTasksSyncing = false
+            tasksSyncVersion++
+            if (syncRes.isSuccess) {
+                sendWidgetRefresh(context)
+            } else {
+                val err = syncRes.exceptionOrNull()
+                if (err is NeedsRemoteConsentException) {
+                    remoteConsentLauncher.launch(err.consentIntent)
+                }
+            }
+        }
+    }
 
     val googleSignInLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -376,12 +414,18 @@ fun ClockPreviewScreen(
                 isTasksSyncing = true
                 val syncRes = tasksRepo.syncTasks()
                 isTasksSyncing = false
+                tasksSyncVersion++
                 if (syncRes.isSuccess) {
                     val count = syncRes.getOrNull()?.size ?: 0
                     Toast.makeText(context, "Synced $count tasks", Toast.LENGTH_SHORT).show()
                     sendWidgetRefresh(context)
                 } else {
-                    Toast.makeText(context, "Sync issue: ${syncRes.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                    val err = syncRes.exceptionOrNull()
+                    if (err is NeedsRemoteConsentException) {
+                        remoteConsentLauncher.launch(err.consentIntent)
+                    } else {
+                        Toast.makeText(context, "Sync issue: ${err?.message}", Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         } else {
@@ -405,12 +449,18 @@ fun ClockPreviewScreen(
             Toast.makeText(context, "Syncing Google Tasks...", Toast.LENGTH_SHORT).show()
             val syncRes = tasksRepo.syncTasks()
             isTasksSyncing = false
+            tasksSyncVersion++
             if (syncRes.isSuccess) {
                 val count = syncRes.getOrNull()?.size ?: 0
                 Toast.makeText(context, "Synced $count tasks", Toast.LENGTH_SHORT).show()
                 sendWidgetRefresh(context)
             } else {
-                Toast.makeText(context, "Sync failed: ${syncRes.exceptionOrNull()?.message}", Toast.LENGTH_LONG).show()
+                val err = syncRes.exceptionOrNull()
+                if (err is NeedsRemoteConsentException) {
+                    remoteConsentLauncher.launch(err.consentIntent)
+                } else {
+                    Toast.makeText(context, "Sync failed: ${err?.message}", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
@@ -421,17 +471,18 @@ fun ClockPreviewScreen(
             tasksRepo.disconnect(activity) {
                 isTasksConnected = false
                 connectedTasksEmail = null
+                tasksSyncVersion++
                 Toast.makeText(context, "Google Tasks disconnected", Toast.LENGTH_SHORT).show()
                 sendWidgetRefresh(context)
             }
         }
     }
 
-    val event = remember(currentTimeMillis, config.showCalendar, config.useLiveCalendar, config.includeGoogleTasks, hasCalPerm, isTasksConnected, isTasksSyncing, config.fallbackEventTitle, config.fallbackMinutes) {
+    val event = remember(currentTimeMillis, config.showCalendar, config.useLiveCalendar, config.includeGoogleTasks, hasCalPerm, isTasksConnected, isTasksSyncing, tasksSyncVersion, config.fallbackEventTitle, config.fallbackMinutes) {
         if (!config.showCalendar) {
             UpcomingCalendarEvent("", -1L, hasEvent = false, isAllDay = false)
         } else if ((config.useLiveCalendar && hasCalPerm) || (config.includeGoogleTasks && isTasksConnected)) {
-            calendarRepo.getNextUpcomingEvent(config.fallbackEventTitle, config.fallbackMinutes, config.includeGoogleTasks)
+            calendarRepo.getNextUpcomingEvent(config.fallbackEventTitle, config.fallbackMinutes, config.includeGoogleTasks, config.useLiveCalendar)
         } else {
             val isAllDayFallback = config.fallbackMinutes == -2
             UpcomingCalendarEvent(
