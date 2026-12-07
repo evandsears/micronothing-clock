@@ -3,7 +3,6 @@ package com.micro.nothingclock.ui.screens
 import android.Manifest
 import android.app.Activity
 import android.app.AlarmManager
-import android.app.WallpaperColors
 import android.app.WallpaperManager
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
@@ -25,6 +24,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -51,57 +52,32 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BrightnessAuto
-import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -117,12 +93,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -140,7 +118,18 @@ import com.micro.nothingclock.data.WeatherRepository
 import com.micro.nothingclock.data.WidgetConfig
 import com.micro.nothingclock.data.WidgetFontWeight
 import com.micro.nothingclock.data.WidgetPreferences
+import com.micro.nothingclock.ui.components.NothingCard
+import com.micro.nothingclock.ui.components.NothingCardShape
+import com.micro.nothingclock.ui.components.NothingChoicePill
+import com.micro.nothingclock.ui.components.NothingCircleIconButton
+import com.micro.nothingclock.ui.components.NothingInnerShape
+import com.micro.nothingclock.ui.components.NothingSectionLabel
+import com.micro.nothingclock.ui.components.NothingSlider
+import com.micro.nothingclock.ui.components.NothingStatusDot
+import com.micro.nothingclock.ui.components.NothingSwitch
 import com.micro.nothingclock.ui.theme.GeistMonoFamily
+import com.micro.nothingclock.ui.theme.Ndot57CapsFamily
+import com.micro.nothingclock.ui.theme.NothingSansFamily
 import com.micro.nothingclock.widget.NothingClockRenderer
 import com.micro.nothingclock.widget.NothingClockWidgetProvider
 import kotlinx.coroutines.delay
@@ -156,7 +145,8 @@ fun ClockPreviewScreen(
     val coroutineScope = rememberCoroutineScope()
     val prefs = remember { WidgetPreferences(context) }
     var config by remember { mutableStateOf(initialConfig ?: prefs.loadConfig()) }
-    var currentTimeMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var currentMinuteEpoch by remember { mutableLongStateOf(System.currentTimeMillis() / 60_000L) }
+    var hasConfigInitialized by remember { mutableStateOf(false) }
     var previewHeight by remember { mutableIntStateOf(461) }
     var selectedTab by remember { mutableIntStateOf(0) }
     val weatherRepo = remember { WeatherRepository(context) }
@@ -210,17 +200,29 @@ fun ClockPreviewScreen(
     }
 
     fun updateConfig(newConfig: WidgetConfig) {
+        if (newConfig == config) return
         config = newConfig
         prefs.saveConfig(newConfig)
         onAppConfigChanged?.invoke(newConfig)
+    }
+
+    // Debounce widget IPC refreshes so dragging sliders doesn't trigger 60 renders/sec
+    LaunchedEffect(config) {
+        if (!hasConfigInitialized) {
+            hasConfigInitialized = true
+            return@LaunchedEffect
+        }
+        delay(220)
         sendWidgetRefresh(context)
     }
 
-    // Auto-tick every 1s for live clock preview
+    // Tick cleanly at each minute boundary instead of re-rendering a full bitmap every second
     LaunchedEffect(Unit) {
         while (true) {
-            delay(1000)
-            currentTimeMillis = System.currentTimeMillis()
+            val now = System.currentTimeMillis()
+            currentMinuteEpoch = now / 60_000L
+            val delayToNextMinute = (60_000L - (now % 60_000L)) + 50L
+            delay(delayToNextMinute)
         }
     }
 
@@ -270,6 +272,7 @@ fun ClockPreviewScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                currentMinuteEpoch = System.currentTimeMillis() / 60_000L
                 val calGranted = ContextCompat.checkSelfPermission(
                     context,
                     Manifest.permission.READ_CALENDAR
@@ -478,7 +481,7 @@ fun ClockPreviewScreen(
         }
     }
 
-    val event = remember(currentTimeMillis, config.showCalendar, config.useLiveCalendar, config.includeGoogleTasks, hasCalPerm, isTasksConnected, isTasksSyncing, tasksSyncVersion, config.fallbackEventTitle, config.fallbackMinutes) {
+    val event = remember(currentMinuteEpoch, config.showCalendar, config.useLiveCalendar, config.includeGoogleTasks, hasCalPerm, isTasksConnected, isTasksSyncing, tasksSyncVersion, config.fallbackEventTitle, config.fallbackMinutes) {
         if (!config.showCalendar) {
             UpcomingCalendarEvent("", -1L, hasEvent = false, isAllDay = false)
         } else if ((config.useLiveCalendar && hasCalPerm) || (config.includeGoogleTasks && isTasksConnected)) {
@@ -553,7 +556,7 @@ fun ClockPreviewScreen(
         } else null
     }
 
-    val previewBitmap = remember(currentTimeMillis, config, event, displayTemp, displayCond, previewHeight, systemWallpaperColor) {
+    val previewBitmap = remember(currentMinuteEpoch, config, event, displayTemp, displayCond, previewHeight, systemWallpaperColor) {
         NothingClockRenderer.renderToBitmap(
             context = context,
             width = 1024,
@@ -644,7 +647,8 @@ fun ClockPreviewScreen(
                     LivePreviewCard(
                         config = config,
                         bitmap = previewBitmap,
-                        previewHeight = previewHeight
+                        previewHeight = previewHeight,
+                        systemWallpaperColor = systemWallpaperColor
                     )
                     AddToHomeScreenButton(
                         context = context,
@@ -744,7 +748,8 @@ fun ClockPreviewScreen(
                     LivePreviewCard(
                         config = config,
                         bitmap = previewBitmap,
-                        previewHeight = previewHeight
+                        previewHeight = previewHeight,
+                        systemWallpaperColor = systemWallpaperColor
                     )
 
                     Row(
@@ -881,46 +886,22 @@ private fun AppHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(10.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
-            )
-            Column {
-                Text(
-                    text = "MICRONOTHING",
-                    fontFamily = GeistMonoFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    letterSpacing = 1.2.sp
-                )
-                Text(
-                    text = "CLOCK COMPANION & STUDIO",
-                    fontFamily = GeistMonoFamily,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    letterSpacing = 0.5.sp
-                )
-            }
-        }
+        Text(
+            text = "MICRONOTHING",
+            fontFamily = Ndot57CapsFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = 22.sp,
+            color = MaterialTheme.colorScheme.onSurface,
+            letterSpacing = 1.sp
+        )
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Theme Mode Selector Button & Dropdown
             Box {
-                FilledTonalIconButton(
-                    onClick = { themeMenuExpanded = true },
-                    modifier = Modifier.size(38.dp)
-                ) {
+                NothingCircleIconButton(onClick = { themeMenuExpanded = true }) {
                     val icon = when (config.appThemeMode) {
                         AppThemeMode.LIGHT -> Icons.Default.LightMode
                         AppThemeMode.DARK -> Icons.Default.DarkMode
@@ -928,9 +909,9 @@ private fun AppHeader(
                     }
                     Icon(
                         icon,
-                        contentDescription = "Switch Theme Mode",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(19.dp)
+                        contentDescription = "Appearance & Menu",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
@@ -946,7 +927,7 @@ private fun AppHeader(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(Icons.Default.BrightnessAuto, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Text("Follow System", fontFamily = GeistMonoFamily, fontSize = 12.sp)
+                                Text("Follow system", fontFamily = NothingSansFamily, fontSize = 13.sp)
                                 if (config.appThemeMode == AppThemeMode.SYSTEM) {
                                     Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                                 }
@@ -964,7 +945,7 @@ private fun AppHeader(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(Icons.Default.LightMode, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Text("Light Mode", fontFamily = GeistMonoFamily, fontSize = 12.sp)
+                                Text("Light mode", fontFamily = NothingSansFamily, fontSize = 13.sp)
                                 if (config.appThemeMode == AppThemeMode.LIGHT) {
                                     Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                                 }
@@ -982,7 +963,7 @@ private fun AppHeader(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(Icons.Default.DarkMode, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Text("Dark Mode", fontFamily = GeistMonoFamily, fontSize = 12.sp)
+                                Text("Dark mode", fontFamily = NothingSansFamily, fontSize = 13.sp)
                                 if (config.appThemeMode == AppThemeMode.DARK) {
                                     Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                                 }
@@ -1009,9 +990,9 @@ private fun AppHeader(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Icon(Icons.Default.ColorLens, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Text("Dynamic Color", fontFamily = GeistMonoFamily, fontSize = 12.sp)
+                                    Text("Dynamic color", fontFamily = NothingSansFamily, fontSize = 13.sp)
                                 }
-                                Switch(
+                                NothingSwitch(
                                     checked = config.useDynamicColor,
                                     onCheckedChange = {
                                         onConfigChanged(config.copy(useDynamicColor = it))
@@ -1032,7 +1013,7 @@ private fun AppHeader(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(Icons.Default.Security, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Text("Setup Walkthrough", fontFamily = GeistMonoFamily, fontSize = 12.sp)
+                                Text("Setup walkthrough", fontFamily = NothingSansFamily, fontSize = 13.sp)
                             }
                         },
                         onClick = {
@@ -1046,8 +1027,8 @@ private fun AppHeader(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFFFB300), modifier = Modifier.size(18.dp))
-                                Text("Rate on Google Play", fontFamily = GeistMonoFamily, fontSize = 12.sp)
+                                Icon(Icons.Default.Star, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                Text("Rate on Google Play", fontFamily = NothingSansFamily, fontSize = 13.sp)
                             }
                         },
                         onClick = {
@@ -1059,15 +1040,12 @@ private fun AppHeader(
             }
 
             // Sync / Refresh Action Button
-            FilledTonalIconButton(
-                onClick = onManualRefresh,
-                modifier = Modifier.size(38.dp)
-            ) {
+            NothingCircleIconButton(onClick = onManualRefresh) {
                 Icon(
                     Icons.Default.Refresh,
                     contentDescription = "Sync Widgets & Data",
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -1078,89 +1056,58 @@ private fun AppHeader(
 private fun LivePreviewCard(
     config: WidgetConfig,
     bitmap: Bitmap,
-    previewHeight: Int
+    previewHeight: Int,
+    systemWallpaperColor: Int?
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val systemWallpaperColor = remember(context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            try {
-                val wm = WallpaperManager.getInstance(context)
-                wm?.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)?.primaryColor?.toArgb()
-            } catch (_: Exception) {
-                null
-            }
-        } else null
-    }
-
     val wallpaperBg = when (config.themePreset) {
         ClockThemePreset.OS5_BLUEPRINT -> Color(0xFF8B9FB0)
-        ClockThemePreset.MATERIAL_YOU -> MaterialTheme.colorScheme.surfaceContainerHighest
-        ClockThemePreset.FROSTED_GLASS -> Color(0xFF2C3545)
+        ClockThemePreset.MATERIAL_YOU -> MaterialTheme.colorScheme.surfaceContainerHigh
+        ClockThemePreset.FROSTED_GLASS -> Color(0xFF283140)
         ClockThemePreset.AMOLED_DARK -> Color(0xFF0A0A0C)
-        ClockThemePreset.NOTHING_RED -> Color(0xFF1B0709)
+        ClockThemePreset.NOTHING_RED -> Color(0xFF160708)
         ClockThemePreset.TRANSPARENT_FLOATING -> systemWallpaperColor?.let { Color(it) } ?: Color(0xFF3E4857)
     }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(26.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = CardDefaults.outlinedCardBorder().copy(
-            brush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.outlineVariant)
-        )
+    val dotColor = if (NothingClockRenderer.calculatePerceivedLuminance(wallpaperBg.toArgb()) > 0.55) {
+        Color.Black.copy(alpha = 0.08f)
+    } else {
+        Color.White.copy(alpha = 0.11f)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(NothingCardShape)
+            .background(wallpaperBg)
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                shape = NothingCardShape
+            ),
+        contentAlignment = Alignment.Center
     ) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(wallpaperBg)
-                    .padding(8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = "MicroNothing Clock Face Preview",
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1024f / previewHeight.toFloat())
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp, start = 6.dp, end = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
-                    )
-                    Text(
-                        text = "LIVE CLOCK CANVAS",
-                        fontFamily = GeistMonoFamily,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+        Canvas(modifier = Modifier.matchParentSize()) {
+            val spacing = 14.dp.toPx()
+            val radius = 1.dp.toPx()
+            var y = spacing / 2f
+            while (y < size.height) {
+                var x = spacing / 2f
+                while (x < size.width) {
+                    drawCircle(color = dotColor, radius = radius, center = Offset(x, y))
+                    x += spacing
                 }
-
-                Text(
-                    text = "${config.themePreset.displayName} • ${if (config.is24Hour) "24H" else "12H"}",
-                    fontFamily = GeistMonoFamily,
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                y += spacing
             }
         }
+
+        Image(
+            bitmap = bitmap.asImageBitmap(),
+            contentDescription = "MicroNothing Clock Face Preview",
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp)
+                .aspectRatio(1024f / previewHeight.toFloat())
+        )
     }
 }
 
@@ -1172,15 +1119,15 @@ private fun PreviewSizeDropdown(
     var expanded by remember { mutableStateOf(false) }
 
     val sizes = listOf(
-        "4x2 Standard (Recommended)" to 461,
-        "4x1 Slim Ribbon" to 260,
-        "4x3 Tall Grid" to 700,
-        "4x4 Full Square" to 1024,
-        "5x2 Wide Landscape" to 360,
-        "3x2 Compact Card" to 600
+        "4×2 Standard (Recommended)" to 461,
+        "4×1 Slim Ribbon" to 260,
+        "4×3 Tall Grid" to 700,
+        "4×4 Full Square" to 1024,
+        "5×2 Wide Landscape" to 360,
+        "3×2 Compact Card" to 600
     )
 
-    val currentLabel = sizes.find { it.second == selectedHeight }?.first ?: "4x2 Standard"
+    val currentLabel = sizes.find { it.second == selectedHeight }?.first ?: "4×2 Standard"
 
     Box {
         OutlinedCard(
@@ -1188,36 +1135,26 @@ private fun PreviewSizeDropdown(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp),
-            shape = RoundedCornerShape(14.dp),
+            shape = CircleShape,
             colors = CardDefaults.outlinedCardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainer
-            )
+            ),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        Icons.Default.AccessTime,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = currentLabel.substringBefore(" ("),
-                        fontFamily = GeistMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
+                Text(
+                    text = currentLabel.substringBefore(" ("),
+                    fontFamily = NothingSansFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
                 Icon(
                     Icons.Default.KeyboardArrowDown,
                     contentDescription = "Expand Sizes",
@@ -1243,10 +1180,10 @@ private fun PreviewSizeDropdown(
                         ) {
                             Text(
                                 text = label,
-                                fontFamily = GeistMonoFamily,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                fontFamily = NothingSansFamily,
+                                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                                 color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                fontSize = 12.sp
+                                fontSize = 13.sp
                             )
                             if (isSelected) {
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -1283,15 +1220,15 @@ private fun AddToHomeScreenButton(
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary
         ),
-        shape = RoundedCornerShape(14.dp)
+        shape = CircleShape
     ) {
         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(6.dp))
         Text(
-            text = "ADD WIDGET",
-            fontFamily = GeistMonoFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 12.sp
+            text = "Add widget",
+            fontFamily = NothingSansFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 13.sp
         )
     }
 }
@@ -1301,52 +1238,51 @@ private fun CategoryTabRow(
     selectedTab: Int,
     onTabSelected: (Int) -> Unit
 ) {
-    val tabs = listOf(
-        "Style" to Icons.Default.Palette,
-        "Calendar" to Icons.Default.CalendarMonth,
-        "Weather" to Icons.Default.Cloud,
-        "System" to Icons.Default.Settings
-    )
+    val tabs = listOf("Style", "Calendar", "Weather", "System")
 
-    TabRow(
-        selectedTabIndex = selectedTab,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.primary,
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp)),
-        indicator = { tabPositions ->
-            TabRowDefaults.SecondaryIndicator(
-                modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                height = 3.dp,
-                color = MaterialTheme.colorScheme.primary
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                shape = CircleShape
             )
-        },
-        divider = {}
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        tabs.forEachIndexed { index, (title, icon) ->
+        tabs.forEachIndexed { index, title ->
             val isSelected = selectedTab == index
-            Tab(
-                selected = isSelected,
-                onClick = { onTabSelected(index) },
-                text = {
-                    Text(
-                        text = title,
-                        fontFamily = GeistMonoFamily,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 11.sp
-                    )
-                },
-                icon = {
-                    Icon(
-                        icon,
-                        contentDescription = title,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                selectedContentColor = MaterialTheme.colorScheme.primary,
-                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            val pillBg by animateColorAsState(
+                targetValue = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                animationSpec = tween(160),
+                label = "tabBg"
             )
+            val labelColor by animateColorAsState(
+                targetValue = if (isSelected) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurfaceVariant,
+                animationSpec = tween(160),
+                label = "tabText"
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(36.dp)
+                    .clip(CircleShape)
+                    .background(pillBg)
+                    .clickable { onTabSelected(index) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = title,
+                    fontFamily = NothingSansFamily,
+                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                    fontSize = 13.sp,
+                    color = labelColor
+                )
+            }
         }
     }
 }
@@ -1357,110 +1293,62 @@ private fun StyleAndFaceTab(
     config: WidgetConfig,
     onConfigChanged: (WidgetConfig) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // Presets Section
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Default.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = "THEME PRESETS",
-                        fontFamily = GeistMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                FlowRow(
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        // Theme Presets
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NothingSectionLabel("Theme presets")
+            NothingCard {
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ClockThemePreset.entries.forEach { preset ->
-                        val isSelected = config.themePreset == preset
-                        val animatedBg by animateColorAsState(
-                            if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
-                            label = "presetBg"
-                        )
-                        val animatedBorder by animateColorAsState(
-                            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                            label = "presetBorder"
-                        )
-
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(animatedBg)
-                                .border(width = if (isSelected) 1.5.dp else 1.dp, color = animatedBorder, shape = RoundedCornerShape(12.dp))
-                                .clickable { onConfigChanged(config.copy(themePreset = preset)) }
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            contentAlignment = Alignment.Center
+                    ClockThemePreset.entries.chunked(2).forEach { rowPresets ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (isSelected) {
-                                    Icon(
-                                        Icons.Default.CheckCircle,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                                Text(
-                                    text = preset.displayName,
-                                    fontSize = 11.sp,
-                                    fontFamily = GeistMonoFamily,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                            rowPresets.forEach { preset ->
+                                NothingChoicePill(
+                                    label = preset.displayName,
+                                    selected = config.themePreset == preset,
+                                    onClick = { onConfigChanged(config.copy(themePreset = preset)) },
+                                    modifier = Modifier.weight(1f)
                                 )
+                            }
+                            if (rowPresets.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }
                 }
+                if (config.themePreset.description.isNotEmpty()) {
+                    Text(
+                        text = config.themePreset.description,
+                        fontFamily = NothingSansFamily,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
 
-        // Geometry & Glassmorphism Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = "GEOMETRY & GLASSMORPHISM",
-                        fontFamily = GeistMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                // Opacity Slider
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // Geometry & Surface
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NothingSectionLabel("Surface geometry")
+            NothingCard {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Card Translucency",
-                            fontFamily = GeistMonoFamily,
-                            fontSize = 12.sp,
+                            text = "Card translucency",
+                            fontFamily = NothingSansFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 14.sp,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
@@ -1471,28 +1359,26 @@ private fun StyleAndFaceTab(
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Slider(
+                    NothingSlider(
                         value = config.cardOpacityPercent.toFloat(),
                         onValueChange = { onConfigChanged(config.copy(cardOpacityPercent = it.toInt())) },
-                        valueRange = 20f..100f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = MaterialTheme.colorScheme.primary,
-                            activeTrackColor = MaterialTheme.colorScheme.primary,
-                            inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                        )
+                        valueRange = 20f..100f
                     )
                 }
 
-                // Corner Radius Slider
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Corner Curvature",
-                            fontFamily = GeistMonoFamily,
-                            fontSize = 12.sp,
+                            text = "Corner curvature",
+                            fontFamily = NothingSansFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 14.sp,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
@@ -1503,178 +1389,131 @@ private fun StyleAndFaceTab(
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Slider(
+                    NothingSlider(
                         value = config.cornerRadiusDp.toFloat(),
                         onValueChange = { onConfigChanged(config.copy(cornerRadiusDp = it.toInt())) },
-                        valueRange = 16f..40f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = MaterialTheme.colorScheme.primary,
-                            activeTrackColor = MaterialTheme.colorScheme.primary,
-                            inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                        )
+                        valueRange = 16f..40f
                     )
                 }
             }
         }
 
-        // Widget Font Weight Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Default.TextFields, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = "WIDGET FONT WEIGHT",
-                        fontFamily = GeistMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                Text(
-                    text = "Adjust the glyph thickness of the widget text. Nothing OS 5.0 micrographics widgets feature a slightly thinner weight (Medium or Regular). Bold is the classic default.",
-                    fontFamily = GeistMonoFamily,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                FlowRow(
+        // Widget Font Weight
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NothingSectionLabel("Widget typography")
+            NothingCard {
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    WidgetFontWeight.entries.forEach { weightOption ->
-                        val isSelected = config.fontWeight == weightOption
-                        val animatedBg by animateColorAsState(
-                            if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
-                            label = "weightBg"
-                        )
-                        val animatedBorder by animateColorAsState(
-                            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                            label = "weightBorder"
-                        )
-
-                        val composeWeight = when (weightOption) {
-                            WidgetFontWeight.LIGHT -> FontWeight.Light
-                            WidgetFontWeight.REGULAR -> FontWeight.Normal
-                            WidgetFontWeight.MEDIUM -> FontWeight.Medium
-                            WidgetFontWeight.SEMI_BOLD -> FontWeight.SemiBold
-                            WidgetFontWeight.BOLD -> FontWeight.Bold
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(animatedBg)
-                                .border(width = if (isSelected) 1.5.dp else 1.dp, color = animatedBorder, shape = RoundedCornerShape(12.dp))
-                                .clickable { onConfigChanged(config.copy(fontWeight = weightOption)) }
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            contentAlignment = Alignment.Center
+                    WidgetFontWeight.entries.chunked(3).forEach { rowWeights ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (isSelected) {
-                                    Icon(
-                                        Icons.Default.CheckCircle,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
+                            rowWeights.forEach { weightOption ->
+                                val composeWeight = when (weightOption) {
+                                    WidgetFontWeight.LIGHT -> FontWeight.Light
+                                    WidgetFontWeight.REGULAR -> FontWeight.Normal
+                                    WidgetFontWeight.MEDIUM -> FontWeight.Medium
+                                    WidgetFontWeight.SEMI_BOLD -> FontWeight.SemiBold
+                                    WidgetFontWeight.BOLD -> FontWeight.Bold
                                 }
-                                Text(
-                                    text = weightOption.displayName,
-                                    fontSize = 12.sp,
+                                NothingChoicePill(
+                                    label = weightOption.displayName,
+                                    selected = config.fontWeight == weightOption,
+                                    onClick = { onConfigChanged(config.copy(fontWeight = weightOption)) },
+                                    modifier = Modifier.weight(1f),
                                     fontFamily = GeistMonoFamily,
-                                    fontWeight = composeWeight,
-                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                    fontWeight = composeWeight
                                 )
                             }
                         }
                     }
                 }
 
-                if (config.fontWeight.description.isNotEmpty()) {
-                    Text(
-                        text = "• ${config.fontWeight.displayName}: ${config.fontWeight.description}",
-                        fontFamily = GeistMonoFamily,
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
+                Text(
+                    text = config.fontWeight.description.ifEmpty {
+                        "Adjust glyph thickness on the widget face."
+                    },
+                    fontFamily = NothingSansFamily,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 
-        // Typography & Format Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+        // Clock Display Format
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NothingSectionLabel("Clock format")
+            NothingCard {
+                SettingToggleRow(
+                    title = "24-hour format",
+                    subtitle = "Display time from 00:00 to 23:59",
+                    checked = config.is24Hour,
+                    onCheckedChange = { onConfigChanged(config.copy(is24Hour = it)) }
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+
+                SettingToggleRow(
+                    title = "Time zone badge",
+                    subtitle = "Show starburst time zone icon next to clock",
+                    checked = config.showTimezone,
+                    onCheckedChange = { onConfigChanged(config.copy(showTimezone = it)) }
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+
+                SettingToggleRow(
+                    title = "Terminal cursor",
+                    subtitle = "Show block cursor after time readout",
+                    checked = config.showCursor,
+                    onCheckedChange = { onConfigChanged(config.copy(showCursor = it)) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Default.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = "CLOCK DISPLAY FORMAT",
-                        fontFamily = GeistMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 8.dp)
-                    ) {
-                        Text("24-Hour Time Format", fontFamily = GeistMonoFamily, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
-                        Text("Military 00:00 - 23:59 display", fontFamily = GeistMonoFamily, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(
-                        checked = config.is24Hour,
-                        onCheckedChange = { onConfigChanged(config.copy(is24Hour = it)) }
-                    )
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 8.dp)
-                    ) {
-                        Text("Terminal Cursor (█)", fontFamily = GeistMonoFamily, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
-                        Text("Retro command-line cursor on time block", fontFamily = GeistMonoFamily, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(
-                        checked = config.showCursor,
-                        onCheckedChange = { onConfigChanged(config.copy(showCursor = it)) }
-                    )
-                }
-            }
+            Text(
+                text = title,
+                fontFamily = NothingSansFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                fontFamily = NothingSansFamily,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
+        NothingSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange
+        )
     }
 }
 
@@ -1693,198 +1532,92 @@ private fun CalendarTab(
     onDisconnectTasks: () -> Unit,
     onConfigChanged: (WidgetConfig) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // Master switch card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Default.CalendarMonth, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                        Text(
-                            text = "CALENDAR & AGENDA",
-                            fontFamily = GeistMonoFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        // Grouped Calendar & Agenda Card
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NothingSectionLabel("Agenda")
+            NothingCard {
+                SettingToggleRow(
+                    title = "Show calendar",
+                    subtitle = if (config.showCalendar) {
+                        "Display next event and countdown on widget"
+                    } else {
+                        "Hidden — shows time and weather only"
+                    },
+                    checked = config.showCalendar,
+                    onCheckedChange = { onConfigChanged(config.copy(showCalendar = it)) }
+                )
+
+                if (config.showCalendar) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+
+                    SettingToggleRow(
+                        title = "Hide when no events",
+                        subtitle = if (config.hideCalendarWhenNoEvents) {
+                            "Collapse agenda lines when schedule is open"
+                        } else {
+                            "Keep agenda lines visible with open-day placeholders"
+                        },
+                        checked = config.hideCalendarWhenNoEvents,
+                        onCheckedChange = { onConfigChanged(config.copy(hideCalendarWhenNoEvents = it)) }
+                    )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+
+                    SettingToggleRow(
+                        title = "Live device calendar",
+                        subtitle = "Read upcoming events automatically",
+                        checked = config.useLiveCalendar,
+                        onCheckedChange = { enableLive ->
+                            if (enableLive && !hasCalPerm) {
+                                calPermLauncher.launch(Manifest.permission.READ_CALENDAR)
+                            } else {
+                                onConfigChanged(config.copy(useLiveCalendar = enableLive))
+                            }
+                        }
+                    )
+
+                    if (config.useLiveCalendar && !hasCalPerm) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(NothingInnerShape)
+                                .background(MaterialTheme.colorScheme.errorContainer)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Calendar permission required",
+                                fontFamily = NothingSansFamily,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = { calPermLauncher.launch(Manifest.permission.READ_CALENDAR) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError
+                                ),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
+                            ) {
+                                Text("Grant", fontFamily = NothingSansFamily, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    } else if (config.useLiveCalendar) {
+                        NothingStatusDot(label = "Calendar connected")
                     }
-
-                    Switch(
-                        checked = config.showCalendar,
-                        onCheckedChange = { onConfigChanged(config.copy(showCalendar = it)) }
-                    )
-                }
-
-                if (!config.showCalendar) {
-                    Text(
-                        text = "Calendar row is hidden on the widget. Displays time & weather only.",
-                        fontSize = 11.sp,
-                        fontFamily = GeistMonoFamily,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
         }
 
         if (config.showCalendar) {
-            // Hide When No Events Toggle Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 8.dp)
-                        ) {
-                            Text(
-                                text = "Hide When No Events",
-                                fontFamily = GeistMonoFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = if (config.hideCalendarWhenNoEvents) {
-                                    "Calendar lines hidden when no events or tasks planned"
-                                } else {
-                                    "Always show calendar lines (shows open day placeholders)"
-                                },
-                                fontFamily = GeistMonoFamily,
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        Switch(
-                            checked = config.hideCalendarWhenNoEvents,
-                            onCheckedChange = { onConfigChanged(config.copy(hideCalendarWhenNoEvents = it)) }
-                        )
-                    }
-                }
-            }
-
-            // Live Calendar Settings Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 8.dp)
-                        ) {
-                            Text(
-                                text = "Live Device Calendar",
-                                fontFamily = GeistMonoFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Reads next upcoming event automatically",
-                                fontFamily = GeistMonoFamily,
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        Switch(
-                            checked = config.useLiveCalendar,
-                            onCheckedChange = { enableLive ->
-                                if (enableLive && !hasCalPerm) {
-                                    calPermLauncher.launch(Manifest.permission.READ_CALENDAR)
-                                } else {
-                                    onConfigChanged(config.copy(useLiveCalendar = enableLive))
-                                }
-                            }
-                        )
-                    }
-
-                    if (config.useLiveCalendar && !hasCalPerm) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.errorContainer)
-                                .padding(12.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Permission Required for Calendar Sync",
-                                    fontFamily = GeistMonoFamily,
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onErrorContainer
-                                )
-                                Button(
-                                    onClick = { calPermLauncher.launch(Manifest.permission.READ_CALENDAR) },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.error,
-                                        contentColor = MaterialTheme.colorScheme.onError
-                                    ),
-                                    shape = RoundedCornerShape(8.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Text("GRANT", fontFamily = GeistMonoFamily, fontSize = 10.sp)
-                                }
-                            }
-                        }
-                    } else if (config.useLiveCalendar) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF4CAF50), modifier = Modifier.size(15.dp))
-                            Text(
-                                text = "Connected to Android Calendar provider",
-                                fontFamily = GeistMonoFamily,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-
             // Google Tasks Integration Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                NothingSectionLabel("Google Tasks")
+                NothingCard {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -1893,25 +1626,30 @@ private fun CalendarTab(
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(end = 8.dp)
+                                .padding(end = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "Google Tasks Integration",
-                                fontFamily = GeistMonoFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
+                                text = "Include Google Tasks",
+                                fontFamily = NothingSansFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 14.sp,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (isTasksConnected) "Connected: ${connectedTasksEmail ?: "Google Account"}" else "Sync your to-dos with agenda",
-                                fontFamily = GeistMonoFamily,
-                                fontSize = 10.sp,
-                                color = if (isTasksConnected) Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurfaceVariant
+                                text = if (isTasksConnected) {
+                                    connectedTasksEmail ?: "Google account connected"
+                                } else {
+                                    "Sync to-dos alongside your calendar agenda"
+                                },
+                                fontFamily = if (isTasksConnected) GeistMonoFamily else NothingSansFamily,
+                                fontSize = if (isTasksConnected) 11.sp else 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
 
                         if (isTasksConnected) {
-                            Switch(
+                            NothingSwitch(
                                 checked = config.includeGoogleTasks,
                                 onCheckedChange = { onConfigChanged(config.copy(includeGoogleTasks = it)) }
                             )
@@ -1927,33 +1665,35 @@ private fun CalendarTab(
                             FilledTonalButton(
                                 onClick = onSyncTasks,
                                 enabled = !isTasksSyncing,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = CircleShape,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    Text(
-                                        text = if (isTasksSyncing) "SYNCING..." else "SYNC NOW",
-                                        fontFamily = GeistMonoFamily,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (isTasksSyncing) "Syncing…" else "Sync now",
+                                    fontFamily = NothingSansFamily,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
                             }
 
                             OutlinedButton(
                                 onClick = onDisconnectTasks,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text(
-                                    text = "DISCONNECT",
-                                    fontFamily = GeistMonoFamily,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
+                                    text = "Disconnect",
+                                    fontFamily = NothingSansFamily,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
@@ -1961,49 +1701,33 @@ private fun CalendarTab(
                         Button(
                             onClick = onConnectTasks,
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary
                             )
                         ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text(
-                                    text = "CONNECT GOOGLE TASKS",
-                                    fontFamily = GeistMonoFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp
-                                )
-                            }
+                            Text(
+                                text = "Connect Google Tasks",
+                                fontFamily = NothingSansFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp
+                            )
                         }
                     }
                 }
             }
 
             // Manual Event & Hand Gesture Simulator Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = if (config.useLiveCalendar) "FALLBACK / SIMULATOR EVENT" else "MANUAL PREVIEW EVENT",
-                        fontFamily = GeistMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                NothingSectionLabel(if (config.useLiveCalendar) "Fallback preview" else "Manual preview")
+                NothingCard {
                     OutlinedTextField(
                         value = config.fallbackEventTitle,
                         onValueChange = { onConfigChanged(config.copy(fallbackEventTitle = it)) },
-                        label = { Text("Event Name / Headline") },
+                        label = { Text("Event title", fontFamily = NothingSansFamily) },
                         modifier = Modifier.fillMaxWidth(),
+                        shape = NothingInnerShape,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = MaterialTheme.colorScheme.primary,
                             unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
@@ -2023,8 +1747,9 @@ private fun CalendarTab(
                                 val mins = it.toIntOrNull() ?: 0
                                 onConfigChanged(config.copy(fallbackMinutes = mins))
                             },
-                            label = { Text("Minutes Left") },
+                            label = { Text("Minutes left", fontFamily = NothingSansFamily) },
                             modifier = Modifier.weight(1f),
+                            shape = NothingInnerShape,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = MaterialTheme.colorScheme.primary,
@@ -2034,85 +1759,79 @@ private fun CalendarTab(
                             )
                         )
 
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
-                            shape = RoundedCornerShape(10.dp)
+                        Column(
+                            modifier = Modifier
+                                .clip(NothingInnerShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
                         ) {
-                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                Text(
-                                    text = "HAND TALLY",
-                                    fontFamily = GeistMonoFamily,
-                                    fontSize = 9.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = NothingClockRenderer.calculateHandGestures(config.fallbackMinutes.toLong(), isAllDay = config.fallbackMinutes == -2),
-                                    fontFamily = GeistMonoFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
+                            Text(
+                                text = "TALLY",
+                                fontFamily = GeistMonoFamily,
+                                fontSize = 9.sp,
+                                letterSpacing = 0.8.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = NothingClockRenderer.calculateHandGestures(
+                                    config.fallbackMinutes.toLong(),
+                                    isAllDay = config.fallbackMinutes == -2
+                                ),
+                                fontFamily = GeistMonoFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
 
                     Text(
                         text = "QUICK SCENARIOS",
                         fontFamily = GeistMonoFamily,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Medium,
                         fontSize = 10.sp,
+                        letterSpacing = 1.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedButton(
-                            onClick = { onConfigChanged(config.copy(fallbackEventTitle = "WEEKLY DESIGN SYNC", fallbackMinutes = 0)) },
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("HAPPENING (NOW)", fontSize = 10.sp, fontFamily = GeistMonoFamily)
-                        }
-
-                        OutlinedButton(
-                            onClick = { onConfigChanged(config.copy(fallbackEventTitle = "WEEKLY DESIGN SYNC", fallbackMinutes = 38)) },
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("38 MIN", fontSize = 10.sp, fontFamily = GeistMonoFamily)
-                        }
-
-                        OutlinedButton(
-                            onClick = { onConfigChanged(config.copy(fallbackEventTitle = "STANDUP REVIEW", fallbackMinutes = 49)) },
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("49 MIN", fontSize = 10.sp, fontFamily = GeistMonoFamily)
-                        }
-
-                        OutlinedButton(
-                            onClick = { onConfigChanged(config.copy(fallbackEventTitle = "FLIGHT DEPARTURE", fallbackMinutes = 300)) },
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("5 HOURS", fontSize = 10.sp, fontFamily = GeistMonoFamily)
-                        }
-
-                        OutlinedButton(
-                            onClick = { onConfigChanged(config.copy(fallbackEventTitle = "MOM'S BIRTHDAY", fallbackMinutes = -2)) },
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("ALL DAY", fontSize = 10.sp, fontFamily = GeistMonoFamily)
-                        }
-
-                        OutlinedButton(
+                        NothingChoicePill(
+                            label = "Now",
+                            selected = config.fallbackMinutes == 0,
+                            onClick = { onConfigChanged(config.copy(fallbackEventTitle = "WEEKLY DESIGN SYNC", fallbackMinutes = 0)) }
+                        )
+                        NothingChoicePill(
+                            label = "38 min",
+                            selected = config.fallbackMinutes == 38,
+                            onClick = { onConfigChanged(config.copy(fallbackEventTitle = "WEEKLY DESIGN SYNC", fallbackMinutes = 38)) }
+                        )
+                        NothingChoicePill(
+                            label = "49 min",
+                            selected = config.fallbackMinutes == 49,
+                            onClick = { onConfigChanged(config.copy(fallbackEventTitle = "STANDUP REVIEW", fallbackMinutes = 49)) }
+                        )
+                        NothingChoicePill(
+                            label = "5 hours",
+                            selected = config.fallbackMinutes == 300,
+                            onClick = { onConfigChanged(config.copy(fallbackEventTitle = "FLIGHT DEPARTURE", fallbackMinutes = 300)) }
+                        )
+                        NothingChoicePill(
+                            label = "All day",
+                            selected = config.fallbackMinutes == -2,
+                            onClick = { onConfigChanged(config.copy(fallbackEventTitle = "MOM'S BIRTHDAY", fallbackMinutes = -2)) }
+                        )
+                        NothingChoicePill(
+                            label = "Open day",
+                            selected = config.fallbackMinutes == -1,
                             onClick = {
                                 val quippy = calendarRepo.getRandomQuippyPlaceholder()
                                 onConfigChanged(config.copy(fallbackEventTitle = quippy, fallbackMinutes = -1))
-                            },
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("OPEN / QUIPPY", fontSize = 10.sp, fontFamily = GeistMonoFamily)
-                        }
+                            }
+                        )
                     }
                 }
             }
@@ -2132,259 +1851,194 @@ private fun WeatherTab(
     onConfigChanged: (WidgetConfig) -> Unit
 ) {
     val context = LocalContext.current
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // Master Live Weather Toggle Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Default.Cloud, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                        Column {
-                            Text(
-                                text = "LIVE OPEN-METEO WEATHER",
-                                fontFamily = GeistMonoFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Automatic location forecast & condition icons",
-                                fontFamily = GeistMonoFamily,
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        // Live Weather & Forecast
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NothingSectionLabel("Live weather")
+            NothingCard {
+                SettingToggleRow(
+                    title = "Live Open-Meteo weather",
+                    subtitle = "Automatic location forecast and condition icons",
+                    checked = config.useLiveWeather,
+                    onCheckedChange = { enableLive ->
+                        if (enableLive && !hasLocPerm) {
+                            locPermLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                        } else {
+                            onConfigChanged(config.copy(useLiveWeather = enableLive))
                         }
                     }
-
-                    Switch(
-                        checked = config.useLiveWeather,
-                        onCheckedChange = { enableLive ->
-                            if (enableLive && !hasLocPerm) {
-                                locPermLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                            } else {
-                                onConfigChanged(config.copy(useLiveWeather = enableLive))
-                            }
-                        }
-                    )
-                }
+                )
 
                 if (config.useLiveWeather) {
                     if (hasLocPerm) {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(NothingInnerShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF4CAF50), modifier = Modifier.size(15.dp))
-                                        Text(
-                                            text = "FORECAST ACTIVE",
-                                            fontFamily = GeistMonoFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp,
-                                            color = Color(0xFF4CAF50)
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = "${liveWeather?.temperature ?: config.tempCelsius}°${config.tempUnit} ${liveWeather?.condition ?: config.weatherCondition} • Open-Meteo API",
-                                        fontFamily = GeistMonoFamily,
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                NothingStatusDot(label = "Forecast active")
+                                Text(
+                                    text = "${liveWeather?.temperature ?: config.tempCelsius}${config.tempUnit} ${liveWeather?.condition ?: config.weatherCondition}",
+                                    fontFamily = GeistMonoFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
 
-                                Button(
-                                    onClick = onRefreshWeather,
-                                    enabled = !isWeatherRefreshing,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    ),
-                                    shape = RoundedCornerShape(8.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                                ) {
-                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = if (isWeatherRefreshing) "SYNCING" else "SYNC",
-                                        fontFamily = GeistMonoFamily,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                            FilledTonalButton(
+                                onClick = onRefreshWeather,
+                                enabled = !isWeatherRefreshing,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.onSurface,
+                                    contentColor = MaterialTheme.colorScheme.background
+                                ),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (isWeatherRefreshing) "Syncing…" else "Sync",
+                                    fontFamily = NothingSansFamily,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
                             }
                         }
                     } else {
-                        Box(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(NothingInnerShape)
                                 .background(MaterialTheme.colorScheme.errorContainer)
-                                .padding(12.dp)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "Location permission needed",
+                                    fontFamily = NothingSansFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    text = "Allow approximate location for local weather",
+                                    fontFamily = NothingSansFamily,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f)
+                                )
+                            }
+                            Button(
+                                onClick = { locPermLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError
+                                ),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Location Permission Needed",
-                                        fontFamily = GeistMonoFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onErrorContainer
-                                    )
-                                    Text(
-                                        text = "Allow approximate location to query local weather",
-                                        fontFamily = GeistMonoFamily,
-                                        fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f)
-                                    )
-                                }
-                                Button(
-                                    onClick = { locPermLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION) },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.error,
-                                        contentColor = MaterialTheme.colorScheme.onError
-                                    ),
-                                    shape = RoundedCornerShape(8.dp),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Text("ENABLE", fontFamily = GeistMonoFamily, fontSize = 10.sp)
-                                }
+                                Text("Enable", fontFamily = NothingSansFamily, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                             }
                         }
                     }
                 }
-            }
-        }
 
-        // Google Weather Integration Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Default.WbSunny,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "GOOGLE WEATHER FORECAST",
-                            fontFamily = GeistMonoFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Tap weather line on homescreen widget to open full forecast",
-                            fontFamily = GeistMonoFamily,
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
 
-                Button(
-                    onClick = {
-                        val weatherIntent = WeatherRepository.createGoogleWeatherIntent(context)
-                        context.startActivity(weatherIntent)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    ),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text(
-                        text = "OPEN FULL WEATHER FORECAST",
-                        fontFamily = GeistMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp
-                    )
-                }
-            }
-        }
-
-        // Units and Refresh Interval Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                // Temperature Unit Selector
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
-                            text = "Temperature Unit",
-                            fontFamily = GeistMonoFamily,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
+                            text = "Full weather forecast",
+                            fontFamily = NothingSansFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 14.sp,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Fahrenheit (°F) or Celsius (°C)",
-                            fontFamily = GeistMonoFamily,
-                            fontSize = 10.sp,
+                            text = "Tap the weather row on your widget anytime",
+                            fontFamily = NothingSansFamily,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val weatherIntent = WeatherRepository.createGoogleWeatherIntent(context)
+                            context.startActivity(weatherIntent)
+                        },
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "Open",
+                            fontFamily = NothingSansFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
+
+        // Units & Sync Interval
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NothingSectionLabel("Units & refresh")
+            NothingCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Temperature unit",
+                            fontFamily = NothingSansFamily,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Fahrenheit or Celsius",
+                            fontFamily = NothingSansFamily,
+                            fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), CircleShape)
                             .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         listOf("°F", "°C").forEach { unit ->
                             val isSelected = config.tempUnit == unit
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                                    .clip(CircleShape)
+                                    .background(if (isSelected) MaterialTheme.colorScheme.onSurface else Color.Transparent)
                                     .clickable {
                                         if (unit != config.tempUnit) {
                                             val converted = if (unit == "°F") {
@@ -2401,8 +2055,8 @@ private fun WeatherTab(
                                 Text(
                                     text = unit,
                                     fontFamily = GeistMonoFamily,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isSelected) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurface,
                                     fontSize = 12.sp
                                 )
                             }
@@ -2411,53 +2065,43 @@ private fun WeatherTab(
                 }
 
                 if (config.useLiveWeather) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
 
-                    // Refresh Interval
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = "BACKGROUND WEATHER SYNC INTERVAL",
-                            fontFamily = GeistMonoFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
+                            text = "Background sync interval",
+                            fontFamily = NothingSansFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 14.sp,
                             color = MaterialTheme.colorScheme.onSurface
                         )
 
                         val intervals = listOf(
-                            1 to "1 MIN",
-                            5 to "5 MIN",
-                            15 to "15 MIN (REC)",
-                            30 to "30 MIN",
-                            60 to "1 HOUR"
+                            1 to "1 min",
+                            5 to "5 min",
+                            15 to "15 min",
+                            30 to "30 min",
+                            60 to "1 hour"
                         )
 
-                        FlowRow(
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            intervals.forEach { (mins, label) ->
-                                val isSelected = config.weatherRefreshIntervalMinutes == mins
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest)
-                                        .border(
-                                            width = if (isSelected) 1.5.dp else 1.dp,
-                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                            shape = RoundedCornerShape(8.dp)
-                                        )
-                                        .clickable { onConfigChanged(config.copy(weatherRefreshIntervalMinutes = mins)) }
-                                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                                    contentAlignment = Alignment.Center
+                            intervals.chunked(3).forEach { rowIntervals ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(
-                                        text = label,
-                                        fontSize = 10.sp,
-                                        fontFamily = GeistMonoFamily,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-                                    )
+                                    rowIntervals.forEach { (mins, label) ->
+                                        NothingChoicePill(
+                                            label = label,
+                                            selected = config.weatherRefreshIntervalMinutes == mins,
+                                            onClick = { onConfigChanged(config.copy(weatherRefreshIntervalMinutes = mins)) },
+                                            modifier = Modifier.weight(1f),
+                                            fontFamily = GeistMonoFamily
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2468,28 +2112,18 @@ private fun WeatherTab(
 
         // Manual Forecast Override Card (when live weather is disabled)
         if (!config.useLiveWeather) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = "MANUAL PREVIEW CONDITIONS",
-                        fontFamily = GeistMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                NothingSectionLabel("Manual preview")
+                NothingCard {
                     OutlinedTextField(
                         value = config.tempCelsius.toString(),
                         onValueChange = {
                             val temp = it.toIntOrNull() ?: 72
                             onConfigChanged(config.copy(tempCelsius = temp))
                         },
-                        label = { Text("Temperature (${config.tempUnit})") },
+                        label = { Text("Temperature (${config.tempUnit})", fontFamily = NothingSansFamily) },
                         modifier = Modifier.fillMaxWidth(),
+                        shape = NothingInnerShape,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = MaterialTheme.colorScheme.primary,
@@ -2500,41 +2134,34 @@ private fun WeatherTab(
                     )
 
                     Text(
-                        text = "SELECT WEATHER CONDITION",
+                        text = "CONDITION",
                         fontFamily = GeistMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf("SUNNY", "CLEAR NIGHT", "RAINY", "CLOUDY", "SNOW", "THUNDER", "BREEZY", "HAZE").forEach { cond ->
-                            val isSelected = config.weatherCondition.contains(cond)
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest)
-                                    .border(
-                                        width = if (isSelected) 1.5.dp else 1.dp,
-                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                        shape = RoundedCornerShape(8.dp)
-                                    )
-                                    .clickable { onConfigChanged(config.copy(weatherCondition = cond)) }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = cond,
-                                    fontSize = 10.sp,
-                                    fontFamily = GeistMonoFamily,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-                                )
-                            }
+                        listOf(
+                            "SUNNY" to "Sunny",
+                            "CLEAR NIGHT" to "Clear night",
+                            "RAINY" to "Rainy",
+                            "CLOUDY" to "Cloudy",
+                            "SNOW" to "Snow",
+                            "THUNDER" to "Thunder",
+                            "BREEZY" to "Breezy",
+                            "HAZE" to "Haze"
+                        ).forEach { (cond, label) ->
+                            NothingChoicePill(
+                                label = label,
+                                selected = config.weatherCondition.contains(cond),
+                                onClick = { onConfigChanged(config.copy(weatherCondition = cond)) }
+                            )
                         }
                     }
                 }
@@ -2559,36 +2186,20 @@ private fun SystemAndThemeTab(
     onLaunchWalkthrough: () -> Unit,
     onRateApp: () -> Unit = {}
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // App Theme & Dynamic Color Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Default.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = "APP APPEARANCE & THEME",
-                        fontFamily = GeistMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                // Theme Mode Segmented Picker
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        // App Appearance & Theme
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NothingSectionLabel("Appearance")
+            NothingCard {
+                // Theme Mode Segmented Pill Picker
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), CircleShape)
                         .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     listOf(
                         AppThemeMode.SYSTEM to "System",
@@ -2596,183 +2207,108 @@ private fun SystemAndThemeTab(
                         AppThemeMode.DARK to "Dark"
                     ).forEach { (mode, label) ->
                         val isSelected = config.appThemeMode == mode
+                        val segBg by animateColorAsState(
+                            targetValue = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                            animationSpec = tween(160),
+                            label = "themeModeBg"
+                        )
+                        val segText by animateColorAsState(
+                            targetValue = if (isSelected) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurfaceVariant,
+                            animationSpec = tween(160),
+                            label = "themeModeText"
+                        )
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                                .clip(CircleShape)
+                                .background(segBg)
                                 .clickable { onConfigChanged(config.copy(appThemeMode = mode)) }
                                 .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = label,
-                                fontFamily = GeistMonoFamily,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                fontSize = 11.sp,
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                fontFamily = NothingSansFamily,
+                                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                                fontSize = 13.sp,
+                                color = segText
                             )
                         }
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
 
-                // Material 3 Dynamic Color Switch
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Default.ColorLens, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                            Text(
-                                text = "Material 3 Dynamic Color",
-                                fontFamily = GeistMonoFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        Text(
-                            text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-                                "Dynamically tints app surfaces from your system wallpaper"
-                            else
-                                "Requires Android 12+ (Using Nothing Red signature theme)",
-                            fontFamily = GeistMonoFamily,
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Switch(
-                        checked = config.useDynamicColor,
-                        onCheckedChange = { onConfigChanged(config.copy(useDynamicColor = it)) }
-                    )
-                }
+                SettingToggleRow(
+                    title = "Dynamic color accents",
+                    subtitle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        "Uses your wallpaper accent over a monochrome canvas"
+                    } else {
+                        "Requires Android 12+ (using Nothing Red accent)"
+                    },
+                    checked = config.useDynamicColor,
+                    onCheckedChange = { onConfigChanged(config.copy(useDynamicColor = it)) }
+                )
             }
         }
 
-        // Permissions & Background Services Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+        // Permissions & Background Services
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                NothingSectionLabel("Permissions")
+                TextButton(
+                    onClick = onLaunchWalkthrough,
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                        Text(
-                            text = "PERMISSIONS & SERVICES",
-                            fontFamily = GeistMonoFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-
-                    TextButton(
-                        onClick = onLaunchWalkthrough,
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = "WALKTHROUGH",
-                            fontFamily = GeistMonoFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.primary,
-                            letterSpacing = 0.5.sp
-                        )
-                    }
+                    Text(
+                        text = "Replay walkthrough",
+                        fontFamily = NothingSansFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
+            }
 
-                // Interactive Setup Walkthrough Banner
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Setup Walkthrough",
-                                fontFamily = GeistMonoFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Step-by-step setup guide for all permissions",
-                                fontFamily = GeistMonoFamily,
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        Button(
-                            onClick = onLaunchWalkthrough,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(text = "REPLAY", fontFamily = GeistMonoFamily, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-
+            NothingCard {
                 PermissionStatusRow(
-                    title = "Calendar Access",
-                    desc = "Syncs upcoming meetings & hand gestures",
+                    title = "Calendar access",
+                    desc = "Syncs upcoming meetings and hand gestures",
                     isGranted = hasCalPerm,
                     onGrantClick = { calPermLauncher.launch(Manifest.permission.READ_CALENDAR) }
                 )
 
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+
                 PermissionStatusRow(
-                    title = "Location Access",
+                    title = "Location access",
                     desc = "Queries local weather via Open-Meteo",
                     isGranted = hasLocPerm,
                     onGrantClick = { locPermLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }
                 )
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+
                     PermissionStatusRow(
-                        title = "Unrestricted Battery Mode",
-                        desc = "Prevents OS from sleeping/freezing clock ticks",
+                        title = "Unrestricted battery",
+                        desc = "Prevents OS from pausing minute ticks",
                         isGranted = isBatteryOptIgnored,
                         onGrantClick = onGrantBatteryOpt
                     )
                 }
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+
                     PermissionStatusRow(
-                        title = "Exact Alarms (Minute Boundary)",
-                        desc = "Powers the precise zero-second clock tick",
+                        title = "Exact alarms",
+                        desc = "Keeps clock synced at the minute boundary",
                         isGranted = canExactAlarm,
                         onGrantClick = {
                             try {
@@ -2796,76 +2332,71 @@ private fun SystemAndThemeTab(
             }
         }
 
-        // Actions & Maintenance Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "WIDGET ACTIONS",
-                    fontFamily = GeistMonoFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
+        // Actions & Maintenance
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NothingSectionLabel("Widget actions")
+            NothingCard {
                 OutlinedButton(
                     onClick = onManualRefresh,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("FORCE REFRESH ALL HOMESCREEN WIDGETS", fontFamily = GeistMonoFamily, fontSize = 11.sp)
-                }
-
-                OutlinedButton(
-                    onClick = { pinAppWidget(context, config, 461) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("PIN WIDGET TO HOME SCREEN", fontFamily = GeistMonoFamily, fontSize = 11.sp)
-                }
-            }
-        }
-
-        // Support & Rating Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFFFB300), modifier = Modifier.size(18.dp))
                     Text(
-                        text = "ENJOYING MICRONOTHING?",
-                        fontFamily = GeistMonoFamily,
-                        fontWeight = FontWeight.Bold,
+                        text = "Refresh all widgets",
+                        fontFamily = NothingSansFamily,
+                        fontWeight = FontWeight.Medium,
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
 
-                Text(
-                    text = "Built by an indie developer with zero ads or tracking. Leaving a quick 5-star rating on Google Play helps others find the widget!",
-                    fontFamily = GeistMonoFamily,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 16.sp
-                )
+                OutlinedButton(
+                    onClick = { pinAppWidget(context, config, 461) },
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Pin widget to home screen",
+                        fontFamily = NothingSansFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+
+        // Support & Rating
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NothingSectionLabel("Support")
+            NothingCard {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Enjoying MicroNothing?",
+                        fontFamily = NothingSansFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Built independently with zero ads or tracking. A quick rating on Google Play helps others discover the widget.",
+                        fontFamily = NothingSansFamily,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 18.sp
+                    )
+                }
 
                 Button(
                     onClick = onRateApp,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary
@@ -2873,7 +2404,12 @@ private fun SystemAndThemeTab(
                 ) {
                     Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("RATE 5 STARS ON GOOGLE PLAY", fontFamily = GeistMonoFamily, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    Text(
+                        text = "Rate on Google Play",
+                        fontFamily = NothingSansFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp
+                    )
                 }
             }
         }
@@ -2887,53 +2423,50 @@ private fun PermissionStatusRow(
     isGranted: Boolean,
     onGrantClick: () -> Unit
 ) {
-    Card(
+    Row(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest)
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .weight(1f)
+                .padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontFamily = NothingSansFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = desc,
+                fontFamily = NothingSansFamily,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        if (isGranted) {
+            NothingStatusDot(label = "Active")
+        } else {
+            Button(
+                onClick = onGrantClick,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
+            ) {
                 Text(
-                    text = title,
-                    fontFamily = GeistMonoFamily,
-                    fontWeight = FontWeight.Bold,
+                    text = "Enable",
+                    fontFamily = NothingSansFamily,
                     fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurface
+                    fontWeight = FontWeight.Medium
                 )
-                Text(
-                    text = desc,
-                    fontFamily = GeistMonoFamily,
-                    fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            if (isGranted) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Default.CheckCircle, contentDescription = "Granted", tint = Color(0xFF4CAF50), modifier = Modifier.size(16.dp))
-                    Text(text = "ACTIVE", fontFamily = GeistMonoFamily, fontSize = 10.sp, color = Color(0xFF4CAF50), fontWeight = FontWeight.Bold)
-                }
-            } else {
-                Button(
-                    onClick = onGrantClick,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(text = "ENABLE", fontFamily = GeistMonoFamily, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                }
             }
         }
     }

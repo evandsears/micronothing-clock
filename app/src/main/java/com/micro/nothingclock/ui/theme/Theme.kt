@@ -14,13 +14,13 @@ import com.micro.nothingclock.data.AppThemeMode
 
 private val DarkColorScheme = darkColorScheme(
     primary = NothingRedLight,
-    onPrimary = Color.Black,
+    onPrimary = Color.White,
     primaryContainer = NothingRedContainerDark,
-    onPrimaryContainer = NothingRedContainerLight,
-    secondary = Color(0xFFE2E2E8),
-    onSecondary = Color(0xFF1B1B1F),
-    secondaryContainer = Color(0xFF2C2C34),
-    onSecondaryContainer = Color(0xFFE2E2E8),
+    onPrimaryContainer = Color(0xFFFFDAD6),
+    secondary = Color(0xFFE5E5EA),
+    onSecondary = Color(0xFF111113),
+    secondaryContainer = Color(0xFF26262B),
+    onSecondaryContainer = Color(0xFFF5F5F7),
     tertiary = Color(0xFF70B6F6),
     onTertiary = Color(0xFF003258),
     tertiaryContainer = Color(0xFF00497D),
@@ -38,8 +38,10 @@ private val DarkColorScheme = darkColorScheme(
     surfaceContainerHighest = DarkSurfaceContainerHighest,
     outline = DarkOutline,
     outlineVariant = DarkOutlineVariant,
-    error = Color(0xFFFFB4AB),
-    onError = Color(0xFF690005)
+    error = Color(0xFFFF6B6B),
+    onError = Color(0xFF2A0002),
+    errorContainer = Color(0xFF3A1114),
+    onErrorContainer = Color(0xFFFFDAD6)
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -47,10 +49,10 @@ private val LightColorScheme = lightColorScheme(
     onPrimary = Color.White,
     primaryContainer = NothingRedContainerLight,
     onPrimaryContainer = Color(0xFF410002),
-    secondary = Color(0xFF262830),
+    secondary = Color(0xFF1C1C1F),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE0E2EA),
-    onSecondaryContainer = Color(0xFF141720),
+    secondaryContainer = Color(0xFFE8E8EC),
+    onSecondaryContainer = Color(0xFF111113),
     tertiary = Color(0xFF00639B),
     onTertiary = Color.White,
     tertiaryContainer = Color(0xFFCEE5FF),
@@ -69,7 +71,9 @@ private val LightColorScheme = lightColorScheme(
     outline = LightOutline,
     outlineVariant = LightOutlineVariant,
     error = Color(0xFFBA1A1A),
-    onError = Color.White
+    onError = Color.White,
+    errorContainer = Color(0xFFFCE6E6),
+    onErrorContainer = Color(0xFF5F0A0D)
 )
 
 @Composable
@@ -86,12 +90,23 @@ fun MicroNothingClockTheme(
         AppThemeMode.DARK -> true
     }
 
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        isDark -> DarkColorScheme
-        else -> LightColorScheme
+    // Nothing OS 5.0 hybrid: keep structural surfaces crisp monochrome (pure black / neutral light),
+    // while letting Android's Dynamic Color shine cleanly on accents, switches, and interactive highlights.
+    val baseScheme = if (isDark) DarkColorScheme else LightColorScheme
+    val colorScheme = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val dynamic = if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        baseScheme.copy(
+            primary = dynamic.primary,
+            onPrimary = dynamic.onPrimary,
+            primaryContainer = dynamic.primaryContainer,
+            onPrimaryContainer = dynamic.onPrimaryContainer,
+            tertiary = dynamic.tertiary,
+            onTertiary = dynamic.onTertiary,
+            tertiaryContainer = dynamic.tertiaryContainer,
+            onTertiaryContainer = dynamic.onTertiaryContainer
+        )
+    } else {
+        baseScheme
     }
 
     MaterialTheme(

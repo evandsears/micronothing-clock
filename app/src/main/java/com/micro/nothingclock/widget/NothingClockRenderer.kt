@@ -33,6 +33,8 @@ import java.util.concurrent.ConcurrentHashMap
 object NothingClockRenderer {
 
     private val typefaceCache = ConcurrentHashMap<Int, Typeface>()
+    private val fontFileLock = Any()
+    @Volatile
     private var cachedVariableFontFile: File? = null
 
     @SuppressLint("ResourceType")
@@ -41,19 +43,30 @@ object NothingClockRenderer {
         if (existing != null && existing.exists() && existing.length() > 0) {
             return existing
         }
-        return try {
-            val file = File(context.cacheDir, "geist_mono_variable.ttf")
-            if (!file.exists() || file.length() == 0L) {
-                context.resources.openRawResource(R.font.geist_mono).use { input ->
-                    file.outputStream().use { output ->
-                        input.copyTo(output)
+        return synchronized(fontFileLock) {
+            val rechecked = cachedVariableFontFile
+            if (rechecked != null && rechecked.exists() && rechecked.length() > 0) {
+                return@synchronized rechecked
+            }
+            try {
+                val file = File(context.cacheDir, "geist_mono_variable.ttf")
+                if (!file.exists() || file.length() == 0L) {
+                    val tempFile = File(context.cacheDir, "geist_mono_variable.ttf.tmp")
+                    context.resources.openRawResource(R.font.geist_mono).use { input ->
+                        tempFile.outputStream().use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    if (!tempFile.renameTo(file)) {
+                        tempFile.copyTo(file, overwrite = true)
+                        tempFile.delete()
                     }
                 }
+                cachedVariableFontFile = file
+                file
+            } catch (_: Exception) {
+                null
             }
-            cachedVariableFontFile = file
-            file
-        } catch (_: Exception) {
-            null
         }
     }
 
@@ -399,7 +412,7 @@ object NothingClockRenderer {
         // Draw fine blueprint grid lines
         val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(40, 255, 255, 255)
-            strokeWidth = width * 0.0014f
+            strokeWidth = (width * 0.0014f).coerceAtLeast(1.0f)
             style = Paint.Style.STROKE
         }
         val step = height * 0.088f
@@ -415,27 +428,32 @@ object NothingClockRenderer {
         }
     }
 
+    private val noiseShaderLock = Any()
+    @Volatile
     private var frostedNoiseShader: BitmapShader? = null
 
     private fun getFrostedNoiseShader(): BitmapShader {
         frostedNoiseShader?.let { return it }
-        val size = 96
-        val noiseBitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val random = java.util.Random(1337L) // Deterministic seed for zero jitter
-        val pixels = IntArray(size * size)
-        for (i in pixels.indices) {
-            val isHighlight = random.nextBoolean()
-            val alpha = random.nextInt(14) + 4 // 4 to 17 alpha
-            pixels[i] = if (isHighlight) {
-                Color.argb(alpha, 255, 255, 255)
-            } else {
-                Color.argb(alpha / 2, 170, 185, 205)
+        return synchronized(noiseShaderLock) {
+            frostedNoiseShader?.let { return@synchronized it }
+            val size = 96
+            val noiseBitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val random = java.util.Random(1337L) // Deterministic seed for zero jitter
+            val pixels = IntArray(size * size)
+            for (i in pixels.indices) {
+                val isHighlight = random.nextBoolean()
+                val alpha = random.nextInt(14) + 4 // 4 to 17 alpha
+                pixels[i] = if (isHighlight) {
+                    Color.argb(alpha, 255, 255, 255)
+                } else {
+                    Color.argb(alpha / 2, 170, 185, 205)
+                }
             }
+            noiseBitmap.setPixels(pixels, 0, size, 0, 0, size, size)
+            val shader = BitmapShader(noiseBitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+            frostedNoiseShader = shader
+            shader
         }
-        noiseBitmap.setPixels(pixels, 0, size, 0, 0, size, size)
-        val shader = BitmapShader(noiseBitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
-        frostedNoiseShader = shader
-        return shader
     }
 
     /**
@@ -493,7 +511,7 @@ object NothingClockRenderer {
         canvas.restore()
 
         // 4. Primary Specular Bevel Edge (Cut-glass refraction highlight rim)
-        val rimStrokeWidth = (width * 0.0035f).coerceIn(2.5f, 5.0f)
+        val rimStrokeWidth = (width * 0.0035f).coerceIn(1.5f, 5.0f)
         val rimGradient = LinearGradient(
             0f, 0f,
             width, height,
@@ -534,7 +552,7 @@ object NothingClockRenderer {
         )
         val innerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = (width * 0.0018f).coerceIn(1.5f, 3.0f)
+            strokeWidth = (width * 0.0018f).coerceIn(1.0f, 3.0f)
             shader = innerGradient
         }
         canvas.drawRoundRect(innerRect, innerCornerRadius, innerCornerRadius, innerPaint)
@@ -641,7 +659,8 @@ object NothingClockRenderer {
                     val wm = WallpaperManager.getInstance(context)
                     val wpColors = wm?.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
                     if (wpColors != null) {
-                        val supportsDarkText = (wpColors.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0
+                        val supportsDarkText = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                            (wpColors.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0
                         if (supportsDarkText) {
                             isDarkWallpaper = false
                         } else {
@@ -788,14 +807,14 @@ object NothingClockRenderer {
         isAllDay: Boolean = false,
         isTask: Boolean = false,
         hasEvent: Boolean = true,
-        previewBgColor: Int? = null
+        previewBgColor: Int? = null,
+        drawBackground: Boolean = true,
+        drawForeground: Boolean = true
     ): Bitmap {
         val safeW = if (width > 0) width else 1024
         val safeH = if (height > 0) height else 461
         val bitmap = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-
-        val geistMonoTypeface = getGeistTypeface(context, config.fontWeight)
 
         // Resolve Theme, Surface & Contrast Legibility
         var cardBgColor: Int = Color.TRANSPARENT
@@ -863,26 +882,34 @@ object NothingClockRenderer {
         val cardRect = RectF(0f, 0f, safeW.toFloat(), safeH.toFloat())
 
         // 1. Draw Background
-        if (isBlueprint) {
-            drawBlueprintGrid(canvas, safeW.toFloat(), safeH.toFloat(), cornerRadius)
-        } else if (config.themePreset == ClockThemePreset.FROSTED_GLASS) {
-            drawFrostedGlassSurface(canvas, safeW.toFloat(), safeH.toFloat(), cornerRadius, config.cardOpacityPercent)
-        } else if (config.themePreset != ClockThemePreset.TRANSPARENT_FLOATING && cardBgColor != Color.TRANSPARENT) {
-            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = cardBgColor
-                style = Paint.Style.FILL
-            }
-            canvas.drawRoundRect(cardRect, cornerRadius, cornerRadius, bgPaint)
-
-            if (cardBorderColor != Color.TRANSPARENT) {
-                val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = cardBorderColor
-                    style = Paint.Style.STROKE
-                    strokeWidth = safeW * 0.003f
+        if (drawBackground) {
+            if (isBlueprint) {
+                drawBlueprintGrid(canvas, safeW.toFloat(), safeH.toFloat(), cornerRadius)
+            } else if (config.themePreset == ClockThemePreset.FROSTED_GLASS) {
+                drawFrostedGlassSurface(canvas, safeW.toFloat(), safeH.toFloat(), cornerRadius, config.cardOpacityPercent)
+            } else if (config.themePreset != ClockThemePreset.TRANSPARENT_FLOATING && cardBgColor != Color.TRANSPARENT) {
+                val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = cardBgColor
+                    style = Paint.Style.FILL
                 }
-                canvas.drawRoundRect(cardRect, cornerRadius, cornerRadius, borderPaint)
+                canvas.drawRoundRect(cardRect, cornerRadius, cornerRadius, bgPaint)
+
+                if (cardBorderColor != Color.TRANSPARENT) {
+                    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = cardBorderColor
+                        style = Paint.Style.STROKE
+                        strokeWidth = (safeW * 0.003f).coerceAtLeast(1.5f)
+                    }
+                    canvas.drawRoundRect(cardRect, cornerRadius, cornerRadius, borderPaint)
+                }
             }
         }
+
+        if (!drawForeground) {
+            return bitmap
+        }
+
+        val geistMonoTypeface = getGeistTypeface(context, config.fontWeight)
 
         // Geometry: Responsive vertical layout matching MicroNothing
         val contentLeft = safeW * 0.040f
@@ -937,10 +964,6 @@ object NothingClockRenderer {
         val rawTimeStr = timeFormat.format(calendar.time)
         val timeStr = if (!config.is24Hour && rawTimeStr.startsWith("0")) rawTimeStr.substring(1) else rawTimeStr
 
-        // Resolve Dynamic Timezone Abbreviation (3-character shorthand for offsets e.g. +01, -05, GMT)
-        val tz = TimeZone.getDefault()
-        val tzAbbr = formatTimezoneAbbreviation(tz, calendar.time)
-
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = geistMonoTypeface
             color = textColor
@@ -965,30 +988,33 @@ object NothingClockRenderer {
         // 3. Month Outline Pill Badge ( AUG )
         val monthRes = getMonthDrawableRes(monthIndex)
         val monthW = drawAsset(context, canvas, monthRes, cursorX, row1CenterY, targetHeight = badgeHeight, tintColor = textColor)
-        cursorX += monthW + safeW * 0.018f
+        cursorX += monthW + if (config.showTimezone) safeW * 0.018f else safeW * 0.024f
 
         // 4. Dynamic Timezone Starburst Badge (<EST>, <CST>, <PST>, <GMT>, etc.)
-        if (tzAbbr == "EST" && config.themePreset != ClockThemePreset.TRANSPARENT_FLOATING) {
-            val tzW = drawAsset(context, canvas, R.drawable.ic_nothing_timezone, cursorX, row1CenterY, targetHeight = badgeHeight * 1.05f, tintColor = pillBgColor)
-            cursorX += tzW + safeW * 0.024f
-        } else {
-            // Render Starburst Base with dynamic timezone text
-            val tzW = drawAsset(context, canvas, R.drawable.ic_nothing_timezone_base, cursorX, row1CenterY, targetHeight = badgeHeight * 1.05f, tintColor = pillBgColor)
-            val tzTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                typeface = geistMonoTypeface
-                color = pillTextColor
-                textSize = badgeHeight * 0.40f
-                textAlign = Paint.Align.CENTER
-                letterSpacing = 0.02f
+        if (config.showTimezone) {
+            val tzAbbr = formatTimezoneAbbreviation(TimeZone.getDefault(), calendar.time)
+            if (tzAbbr == "EST" && config.themePreset != ClockThemePreset.TRANSPARENT_FLOATING) {
+                val tzW = drawAsset(context, canvas, R.drawable.ic_nothing_timezone, cursorX, row1CenterY, targetHeight = badgeHeight * 1.05f, tintColor = pillBgColor)
+                cursorX += tzW + safeW * 0.024f
+            } else {
+                // Render Starburst Base with dynamic timezone text
+                val tzW = drawAsset(context, canvas, R.drawable.ic_nothing_timezone_base, cursorX, row1CenterY, targetHeight = badgeHeight * 1.05f, tintColor = pillBgColor)
+                val tzTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    typeface = geistMonoTypeface
+                    color = pillTextColor
+                    textSize = badgeHeight * 0.40f
+                    textAlign = Paint.Align.CENTER
+                    letterSpacing = 0.02f
+                }
+                val maxTzTextW = tzW * 0.72f
+                val measuredTzW = tzTextPaint.measureText(tzAbbr)
+                if (measuredTzW > maxTzTextW && maxTzTextW > 0f) {
+                    tzTextPaint.textSize = (tzTextPaint.textSize * (maxTzTextW / measuredTzW)).coerceAtLeast(8f)
+                }
+                val tzOffset = -(tzTextPaint.fontMetrics.ascent + tzTextPaint.fontMetrics.descent) / 2f
+                canvas.drawText(tzAbbr, cursorX + tzW / 2f, row1CenterY + tzOffset, tzTextPaint)
+                cursorX += tzW + safeW * 0.024f
             }
-            val maxTzTextW = tzW * 0.72f
-            val measuredTzW = tzTextPaint.measureText(tzAbbr)
-            if (measuredTzW > maxTzTextW && maxTzTextW > 0f) {
-                tzTextPaint.textSize = (tzTextPaint.textSize * (maxTzTextW / measuredTzW)).coerceAtLeast(8f)
-            }
-            val tzOffset = -(tzTextPaint.fontMetrics.ascent + tzTextPaint.fontMetrics.descent) / 2f
-            canvas.drawText(tzAbbr, cursorX + tzW / 2f, row1CenterY + tzOffset, tzTextPaint)
-            cursorX += tzW + safeW * 0.024f
         }
 
         // 5. Digital Time (10:53)

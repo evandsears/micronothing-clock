@@ -5,12 +5,29 @@
     android:layout_height="match_parent"
     android:padding="0dp">
 
-    <!-- Crisp high-res rendered canvas view matching Nothing OS 5.0 -->
+    <!-- Background card surface (fills widget bounds; hidden in Floating Glyph mode) -->
+    <ImageView
+        android:id="@+id/widget_background_image"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:importantForAccessibility="no" />
+
+    <!-- Crisp rendered typography & micrographics (left-aligned for standard/wide widgets; zero stretch/squish) -->
     <ImageView
         android:id="@+id/widget_canvas_image"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:scaleType="fitXY"
+        android:scaleType="fitStart"
+        android:contentDescription="@string/widget_description" />
+
+    <!-- Vertically centered variant used only on truly square/tall widgets -->
+    <ImageView
+        android:id="@+id/widget_canvas_image_centered"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitCenter"
+        android:visibility="gone"
         android:contentDescription="@string/widget_description" />
 
     <!-- Hotspot overlay for interaction when calendar is visible (4-row mode) -->

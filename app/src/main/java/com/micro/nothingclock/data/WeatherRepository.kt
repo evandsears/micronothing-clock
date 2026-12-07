@@ -186,12 +186,13 @@ class WeatherRepository(private val context: Context? = null) {
             getLastKnownCoordinates()
         }
 
+        var connection: HttpURLConnection? = null
         try {
             val tempUnitParam = if (isFahrenheit) "temperature_unit=fahrenheit" else "temperature_unit=celsius"
             val endpoint =
                 "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,weather_code,wind_speed_10m,is_day&$tempUnitParam&wind_speed_unit=kmh"
             val url = URL(endpoint)
-            val connection = (url.openConnection() as HttpURLConnection).apply {
+            connection = (url.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 5000
                 readTimeout = 5000
                 requestMethod = "GET"
@@ -200,9 +201,7 @@ class WeatherRepository(private val context: Context? = null) {
             }
 
             if (connection.responseCode == 200) {
-                val reader = BufferedReader(InputStreamReader(connection.inputStream))
-                val response = reader.readText()
-                reader.close()
+                val response = BufferedReader(InputStreamReader(connection.inputStream)).use { it.readText() }
 
                 val json = JSONObject(response)
                 val current = if (json.has("current")) {
@@ -241,6 +240,8 @@ class WeatherRepository(private val context: Context? = null) {
             }
         } catch (e: Exception) {
             Log.w(TAG, "Network failure while fetching Open-Meteo weather: ${e.message}")
+        } finally {
+            connection?.disconnect()
         }
 
         // Network failure, timeout, or parsing issue: fallback to cached weather if available

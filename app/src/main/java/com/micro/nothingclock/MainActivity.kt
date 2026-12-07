@@ -60,7 +60,6 @@ class MainActivity : ComponentActivity() {
                     initialConfig = config,
                     onAppConfigChanged = { updated ->
                         config = updated
-                        prefs.saveConfig(updated)
                     }
                 )
             }

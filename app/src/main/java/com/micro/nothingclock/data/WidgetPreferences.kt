@@ -37,6 +37,7 @@ data class WidgetConfig(
     val cardOpacityPercent: Int = 100,
     val cornerRadiusDp: Int = 28,
     val is24Hour: Boolean = false,
+    val showTimezone: Boolean = true,
     val showCursor: Boolean = false,
     val showCalendar: Boolean = true,
     val hideCalendarWhenNoEvents: Boolean = false,
@@ -75,6 +76,7 @@ class WidgetPreferences(context: Context) {
             cardOpacityPercent = prefs.getInt("card_opacity", 100),
             cornerRadiusDp = prefs.getInt("corner_radius", 28),
             is24Hour = prefs.getBoolean("is_24_hour", false),
+            showTimezone = prefs.getBoolean("show_timezone", true),
             showCursor = prefs.getBoolean("show_cursor", false),
             showCalendar = prefs.getBoolean("show_calendar", true),
             hideCalendarWhenNoEvents = prefs.getBoolean("hide_calendar_when_no_events", false),
@@ -100,6 +102,7 @@ class WidgetPreferences(context: Context) {
             .putInt("card_opacity", config.cardOpacityPercent)
             .putInt("corner_radius", config.cornerRadiusDp)
             .putBoolean("is_24_hour", config.is24Hour)
+            .putBoolean("show_timezone", config.showTimezone)
             .putBoolean("show_cursor", config.showCursor)
             .putBoolean("show_calendar", config.showCalendar)
             .putBoolean("hide_calendar_when_no_events", config.hideCalendarWhenNoEvents)

@@ -58,11 +58,26 @@ class CalendarRepository(private val context: Context) {
         return "$y-$m-$d"
     }
 
+    private fun getTopPriorityTaskEvent(): UpcomingCalendarEvent? {
+        val tasksRepo = TasksRepository(context)
+        val task = if (tasksRepo.isConnected()) tasksRepo.getTopPriorityTask() else null
+        return task?.let {
+            UpcomingCalendarEvent(
+                title = it.title.uppercase(),
+                minutesUntilStart = -1L,
+                hasEvent = true,
+                isAllDay = true,
+                isTask = true
+            )
+        }
+    }
+
     fun getCachedOrDefault(
         fallbackTitle: String,
         fallbackMinutes: Int,
         includeTasks: Boolean = true,
-        useLiveCalendar: Boolean = true
+        useLiveCalendar: Boolean = true,
+        allowLiveFetch: Boolean = true
     ): UpcomingCalendarEvent {
         val now = System.currentTimeMillis()
         val todayKey = getTodayDateKey(now)
@@ -85,34 +100,14 @@ class CalendarRepository(private val context: Context) {
                 } else if (!hasEvent) {
                     // Before returning a cached open-day placeholder ("ZERO MEETINGS"), check if a Google Task is available
                     if (includeTasks) {
-                        val tasksRepo = TasksRepository(context)
-                        val task = if (tasksRepo.isConnected()) tasksRepo.getTopPriorityTask() else null
-                        if (task != null) {
-                            return UpcomingCalendarEvent(
-                                title = task.title.uppercase(),
-                                minutesUntilStart = -1L,
-                                hasEvent = true,
-                                isAllDay = true,
-                                isTask = true
-                            )
-                        }
+                        getTopPriorityTaskEvent()?.let { return it }
                     }
                     return UpcomingCalendarEvent(title, -1L, hasEvent = false, isAllDay = false)
                 } else if (useLiveCalendar) {
                     if (isAllDay) {
                         // If a Google Task is available, prioritize task over passive all-day event
                         if (includeTasks) {
-                            val tasksRepo = TasksRepository(context)
-                            val task = if (tasksRepo.isConnected()) tasksRepo.getTopPriorityTask() else null
-                            if (task != null) {
-                                return UpcomingCalendarEvent(
-                                    title = task.title.uppercase(),
-                                    minutesUntilStart = -1L,
-                                    hasEvent = true,
-                                    isAllDay = true,
-                                    isTask = true
-                                )
-                            }
+                            getTopPriorityTaskEvent()?.let { return it }
                         }
                         return UpcomingCalendarEvent(title, -1L, hasEvent = true, isAllDay = true)
                     }
@@ -132,17 +127,7 @@ class CalendarRepository(private val context: Context) {
                         val mins = (diff + 59_999L) / (1000 * 60)
                         // If cached event is more than 2 hours (120 min) away and tasks are available, prioritize task
                         if (mins > 120L && includeTasks) {
-                            val tasksRepo = TasksRepository(context)
-                            val task = if (tasksRepo.isConnected()) tasksRepo.getTopPriorityTask() else null
-                            if (task != null) {
-                                return UpcomingCalendarEvent(
-                                    title = task.title.uppercase(),
-                                    minutesUntilStart = -1L,
-                                    hasEvent = true,
-                                    isAllDay = true,
-                                    isTask = true
-                                )
-                            }
+                            getTopPriorityTaskEvent()?.let { return it }
                         }
                         return UpcomingCalendarEvent(
                             title = title,
@@ -159,21 +144,11 @@ class CalendarRepository(private val context: Context) {
 
         // Check if a top priority task is available before falling back
         if (includeTasks) {
-            val tasksRepo = TasksRepository(context)
-            val task = if (tasksRepo.isConnected()) tasksRepo.getTopPriorityTask() else null
-            if (task != null) {
-                return UpcomingCalendarEvent(
-                    title = task.title.uppercase(),
-                    minutesUntilStart = -1L,
-                    hasEvent = true,
-                    isAllDay = true,
-                    isTask = true
-                )
-            }
+            getTopPriorityTaskEvent()?.let { return it }
         }
 
-        // If permission is granted and cache expired, immediately attempt live fetch
-        if (useLiveCalendar && hasCalendarPermission()) {
+        // If permission is granted and cache expired, immediately attempt live fetch (guarded against recursion)
+        if (allowLiveFetch && useLiveCalendar && hasCalendarPermission()) {
             try {
                 return getNextUpcomingEvent(fallbackTitle, fallbackMinutes, includeTasks, useLiveCalendar)
             } catch (_: Exception) {}
@@ -218,16 +193,7 @@ class CalendarRepository(private val context: Context) {
         val isAllDayFallback = fallbackMinutes == -2
         if (!useLiveCalendar || !hasCalendarPermission()) {
             if (includeTasks) {
-                val tasksRepo = TasksRepository(context)
-                val task = if (tasksRepo.isConnected()) tasksRepo.getTopPriorityTask() else null
-                if (task != null) {
-                    val result = UpcomingCalendarEvent(
-                        title = task.title.uppercase(),
-                        minutesUntilStart = -1L,
-                        hasEvent = true,
-                        isAllDay = true,
-                        isTask = true
-                    )
+                getTopPriorityTaskEvent()?.let { result ->
                     saveCachedEvent(result, System.currentTimeMillis())
                     return result
                 }
@@ -293,18 +259,21 @@ class CalendarRepository(private val context: Context) {
                 "${CalendarContract.Instances.BEGIN} ASC"
             )
 
-            val oneHourMillis = 60 * 60 * 1000L
             var ongoingEvent: UpcomingCalendarEvent? = null
             var upcomingEvent: UpcomingCalendarEvent? = null
             val allDayEvents = mutableListOf<String>()
 
             cursor?.use {
+                val titleIdx = it.getColumnIndexOrThrow(CalendarContract.Instances.TITLE)
+                val beginIdx = it.getColumnIndexOrThrow(CalendarContract.Instances.BEGIN)
+                val endIdx = it.getColumnIndexOrThrow(CalendarContract.Instances.END)
+                val allDayIdx = it.getColumnIndexOrThrow(CalendarContract.Instances.ALL_DAY)
                 while (it.moveToNext()) {
-                    val rawTitle = it.getString(it.getColumnIndexOrThrow(CalendarContract.Instances.TITLE))?.trim()
+                    val rawTitle = it.getString(titleIdx)?.trim()
                     val title = if (rawTitle.isNullOrEmpty()) "EVENT" else rawTitle
-                    val begin = it.getLong(it.getColumnIndexOrThrow(CalendarContract.Instances.BEGIN))
-                    val end = it.getLong(it.getColumnIndexOrThrow(CalendarContract.Instances.END))
-                    val isAllDay = it.getInt(it.getColumnIndexOrThrow(CalendarContract.Instances.ALL_DAY)) == 1
+                    val begin = it.getLong(beginIdx)
+                    val end = it.getLong(endIdx)
+                    val isAllDay = it.getInt(allDayIdx) == 1
 
                     if (isAllDay) {
                         val effectiveEnd = if (end <= begin) begin + 24 * 60 * 60 * 1000L else end
@@ -399,7 +368,7 @@ class CalendarRepository(private val context: Context) {
             saveCachedEvent(result, now)
             result
         } catch (e: Exception) {
-            getCachedOrDefault(fallbackTitle, fallbackMinutes)
+            getCachedOrDefault(fallbackTitle, fallbackMinutes, includeTasks, useLiveCalendar, allowLiveFetch = false)
         }
     }
 }

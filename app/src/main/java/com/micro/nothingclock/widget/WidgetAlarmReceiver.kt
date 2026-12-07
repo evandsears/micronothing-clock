@@ -14,7 +14,7 @@ class WidgetAlarmReceiver : BroadcastReceiver() {
 
         if (appWidgetIds.isNotEmpty()) {
             val pendingResult = goAsync()
-            NothingClockWidgetProvider.updateAllWidgets(context, appWidgetManager, appWidgetIds, pendingResult)
+            NothingClockWidgetProvider.updateAllWidgets(context, appWidgetManager, appWidgetIds, pendingResult, force = false)
             NothingClockWidgetProvider.scheduleNextMinuteAlarm(context)
         }
     }

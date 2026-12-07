@@ -75,6 +75,7 @@ class ModelsAndConfigTest {
         assertEquals("WEEKLY DESIGN SYNC", config.fallbackEventTitle)
         assertEquals(6, config.fallbackMinutes)
         assertTrue("showCalendar should be true by default", config.showCalendar)
+        assertTrue("showTimezone should be true by default", config.showTimezone)
         assertFalse("hideCalendarWhenNoEvents should be false by default to always show the two lines", config.hideCalendarWhenNoEvents)
     }
 

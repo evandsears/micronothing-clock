@@ -11,8 +11,8 @@ android {
         applicationId = "com.micro.nothingclock"
         minSdk = 26
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.4.2"
+        versionCode = 15
+        versionName = "1.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

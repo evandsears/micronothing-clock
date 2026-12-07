@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.util.SizeF
@@ -19,15 +20,22 @@ import android.widget.RemoteViews
 import com.micro.nothingclock.MainActivity
 import com.micro.nothingclock.R
 import com.micro.nothingclock.data.CalendarRepository
+import com.micro.nothingclock.data.ClockThemePreset
 import com.micro.nothingclock.data.TasksRepository
 import com.micro.nothingclock.data.UpcomingCalendarEvent
+import com.micro.nothingclock.data.WeatherInfo
 import com.micro.nothingclock.data.WeatherRepository
 import com.micro.nothingclock.data.WidgetConfig
 import com.micro.nothingclock.data.WidgetPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Calendar
+import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.sqrt
 
 class NothingClockWidgetProvider : AppWidgetProvider() {
 
@@ -38,7 +46,7 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
     ) {
         if (appWidgetIds.isNotEmpty()) {
             val pendingResult = goAsync()
-            updateAllWidgets(context, appWidgetManager, appWidgetIds, pendingResult)
+            updateAllWidgets(context, appWidgetManager, appWidgetIds, pendingResult, force = true)
             scheduleNextMinuteAlarm(context)
         }
     }
@@ -50,7 +58,15 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
         newOptions: Bundle
     ) {
         super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
-        updateSingleWidget(context, appWidgetManager, appWidgetId, newOptions)
+        val pendingResult = goAsync()
+        updateSingleWidget(context, appWidgetManager, appWidgetId, newOptions, pendingResult, force = true)
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        for (id in appWidgetIds) {
+            lastPushedByWidgetId.remove(id)
+        }
     }
 
     override fun onEnabled(context: Context) {
@@ -60,6 +76,7 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
+        lastPushedByWidgetId.clear()
         cancelMinuteAlarm(context)
     }
 
@@ -68,11 +85,20 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
         when (intent.action) {
             Intent.ACTION_TIME_TICK,
+            Intent.ACTION_USER_PRESENT -> {
+                val appWidgetManager = AppWidgetManager.getInstance(context)
+                val thisWidget = ComponentName(context, NothingClockWidgetProvider::class.java)
+                val appWidgetIds = appWidgetManager.getAppWidgetIds(thisWidget)
+                if (appWidgetIds.isNotEmpty()) {
+                    val pendingResult = goAsync()
+                    updateAllWidgets(context, appWidgetManager, appWidgetIds, pendingResult, force = false)
+                    scheduleNextMinuteAlarm(context)
+                }
+            }
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
-            Intent.ACTION_USER_PRESENT,
             Intent.ACTION_PROVIDER_CHANGED,
             Intent.ACTION_WALLPAPER_CHANGED,
             "com.micro.nothingclock.ACTION_REFRESH_WIDGET" -> {
@@ -81,26 +107,201 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
                 val appWidgetIds = appWidgetManager.getAppWidgetIds(thisWidget)
                 if (appWidgetIds.isNotEmpty()) {
                     val pendingResult = goAsync()
-                    updateAllWidgets(context, appWidgetManager, appWidgetIds, pendingResult)
+                    updateAllWidgets(context, appWidgetManager, appWidgetIds, pendingResult, force = true)
                     scheduleNextMinuteAlarm(context)
                 }
             }
         }
     }
 
+    internal data class WidgetVisualSnapshot(
+        val width: Int,
+        val height: Int,
+        val minuteEpoch: Long,
+        val timezoneId: String,
+        val config: WidgetConfig,
+        val eventTitle: String,
+        val minutesLeft: Long,
+        val temp: Int,
+        val condition: String,
+        val isAllDay: Boolean,
+        val isTask: Boolean,
+        val hasEvent: Boolean,
+        val nightMode: Int
+    )
+
+    internal data class LastPushedEntry(
+        val snapshot: WidgetVisualSnapshot,
+        val pushedAtElapsedMs: Long
+    )
+
     companion object {
+        // Keep total RemoteViews ARGB_8888 bitmap memory under ~960 KB so Binder IPC
+        // stays safely below Android's 1 MB transaction buffer across all aspect ratios
+        // (phones, square devices, and tablets).
+        internal const val MAX_WIDGET_BITMAP_PIXELS = 240_000
+        internal const val MAX_FOREGROUND_PIXELS_WITH_BG = 172_000
+        internal const val MAX_BACKGROUND_PIXELS = 64_000
+        internal const val MAX_WIDGET_BITMAP_EDGE = 960
+        internal const val MIN_WIDGET_BITMAP_EDGE = 64
+        internal const val DUPLICATE_PUSH_WINDOW_MS = 3_000L
+        private const val BACKGROUND_FETCH_TIMEOUT_MS = 7_000L
+
+        private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val pushLock = Any()
+        private val lastPushedByWidgetId = ConcurrentHashMap<Int, LastPushedEntry>()
+
+        internal fun shouldSkipDuplicatePush(
+            lastEntry: LastPushedEntry?,
+            nextSnapshot: WidgetVisualSnapshot,
+            nowElapsedMs: Long,
+            force: Boolean,
+            dedupWindowMs: Long = DUPLICATE_PUSH_WINDOW_MS
+        ): Boolean {
+            if (force || lastEntry == null) return false
+            if (lastEntry.snapshot != nextSnapshot) return false
+            val ageMs = nowElapsedMs - lastEntry.pushedAtElapsedMs
+            return ageMs in 0..dedupWindowMs
+        }
+
+        internal fun hasVisualContentChanged(
+            previousEvent: UpcomingCalendarEvent,
+            nextEvent: UpcomingCalendarEvent,
+            previousWeather: WeatherInfo,
+            nextWeather: WeatherInfo,
+            previousMinuteEpoch: Long,
+            nextMinuteEpoch: Long
+        ): Boolean {
+            if (previousMinuteEpoch != nextMinuteEpoch) return true
+            if (previousWeather.temperature != nextWeather.temperature ||
+                previousWeather.condition != nextWeather.condition ||
+                previousWeather.isFahrenheit != nextWeather.isFahrenheit
+            ) {
+                return true
+            }
+            return previousEvent.title != nextEvent.title ||
+                previousEvent.minutesUntilStart != nextEvent.minutesUntilStart ||
+                previousEvent.hasEvent != nextEvent.hasEvent ||
+                previousEvent.isAllDay != nextEvent.isAllDay ||
+                previousEvent.isTask != nextEvent.isTask
+        }
+
+        internal fun clampCanvasDimensions(
+            widthPx: Int,
+            heightPx: Int,
+            maxPixels: Int = MAX_WIDGET_BITMAP_PIXELS,
+            maxEdgePx: Int = MAX_WIDGET_BITMAP_EDGE
+        ): Pair<Int, Int> {
+            var w = widthPx.coerceAtLeast(MIN_WIDGET_BITMAP_EDGE).toFloat()
+            var h = heightPx.coerceAtLeast(MIN_WIDGET_BITMAP_EDGE).toFloat()
+
+            val maxEdge = maxOf(w, h)
+            if (maxEdge > maxEdgePx) {
+                val scale = maxEdgePx / maxEdge
+                w *= scale
+                h *= scale
+            }
+
+            val pixels = w * h
+            if (pixels > maxPixels) {
+                val scale = sqrt(maxPixels.toFloat() / pixels)
+                w *= scale
+                h *= scale
+            }
+
+            return Pair(
+                w.toInt().coerceIn(MIN_WIDGET_BITMAP_EDGE, maxEdgePx),
+                h.toInt().coerceIn(MIN_WIDGET_BITMAP_EDGE, maxEdgePx)
+            )
+        }
+
+        internal fun calculateBackgroundDimensions(
+            canvasWidth: Int,
+            canvasHeight: Int
+        ): Pair<Int, Int> {
+            return clampCanvasDimensions(
+                widthPx = canvasWidth,
+                heightPx = canvasHeight,
+                maxPixels = MAX_BACKGROUND_PIXELS,
+                maxEdgePx = 640
+            )
+        }
+
+        /**
+         * Returns true when the foreground ImageView should use fitStart (left-aligned
+         * Nothing OS 5.0 positioning on standard and wide widgets), and false when
+         * fitCenter should be used to keep truly square/tall widgets vertically centered.
+         */
+        internal fun shouldUseLeftAlignedScale(
+            canvasWidth: Int,
+            canvasHeight: Int
+        ): Boolean {
+            val safeW = canvasWidth.coerceAtLeast(MIN_WIDGET_BITMAP_EDGE).toFloat()
+            val safeH = canvasHeight.coerceAtLeast(MIN_WIDGET_BITMAP_EDGE).toFloat()
+            return (safeW / safeH) >= 1.4f
+        }
+
+        /**
+         * Computes distortion-free foreground dimensions for the foreground ImageView.
+         * Clamps aspect ratio to the natural typography bounds (4-row vs 2-row) so
+         * square/tall widgets never waste pixel budget on empty vertical bands and
+         * uniform scaling (fitStart / fitCenter) guarantees 1:1 circles and glyphs.
+         */
+        internal fun calculateForegroundDimensions(
+            canvasWidth: Int,
+            canvasHeight: Int,
+            showCalendar: Boolean,
+            hasBackground: Boolean
+        ): Pair<Int, Int> {
+            val safeW = canvasWidth.coerceAtLeast(MIN_WIDGET_BITMAP_EDGE).toFloat()
+            val safeH = canvasHeight.coerceAtLeast(MIN_WIDGET_BITMAP_EDGE).toFloat()
+            val rawAspect = safeW / safeH
+            val clampedAspect = if (showCalendar) {
+                rawAspect.coerceIn(1.5f, 3.8f)
+            } else {
+                rawAspect.coerceIn(2.8f, 4.8f)
+            }
+            val pixelBudget = if (hasBackground) MAX_FOREGROUND_PIXELS_WITH_BG else MAX_WIDGET_BITMAP_PIXELS
+            val targetW = sqrt(pixelBudget.toFloat() * clampedAspect).toInt()
+            val targetH = (targetW / clampedAspect).toInt()
+            return clampCanvasDimensions(
+                widthPx = targetW,
+                heightPx = targetH,
+                maxPixels = pixelBudget,
+                maxEdgePx = MAX_WIDGET_BITMAP_EDGE
+            )
+        }
+
+        fun calculateCanvasDimensions(
+            widthDp: Int,
+            heightDp: Int,
+            density: Float
+        ): Pair<Int, Int> {
+            val safeWidthDp = if (widthDp > 0) widthDp else 320
+            val safeHeightDp = if (heightDp > 0) heightDp else 144
+            val safeDensity = density.coerceIn(1.5f, 3.0f)
+
+            val rawW = (safeWidthDp * safeDensity).toInt()
+            val rawH = (safeHeightDp * safeDensity).toInt()
+            return clampCanvasDimensions(rawW, rawH)
+        }
+
         fun getWidgetDimensions(context: Context, options: Bundle?): Pair<Int, Int> {
             val defaultW = 320
             val defaultH = 144
-            if (options == null) return Pair(1024, 461)
+            val dm = context.resources.displayMetrics
+            val density = dm.density
+            if (options == null) return calculateCanvasDimensions(defaultW, defaultH, density)
 
-            val isLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-            var widthDp = if (isLandscape) {
+            val isWideOrSquareScreen =
+                context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+                    dm.widthPixels >= dm.heightPixels
+            var widthDp = if (isWideOrSquareScreen) {
                 options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH)
             } else {
                 options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
             }
-            var heightDp = if (isLandscape) {
+            var heightDp = if (isWideOrSquareScreen) {
                 options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
             } else {
                 options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
@@ -114,7 +315,7 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
                     options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
                 }
                 if (!sizes.isNullOrEmpty()) {
-                    val currentSize = if (isLandscape) {
+                    val currentSize = if (isWideOrSquareScreen) {
                         sizes.maxByOrNull { it.width }
                     } else {
                         sizes.maxByOrNull { it.height }
@@ -129,10 +330,81 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
             if (widthDp <= 0) widthDp = defaultW
             if (heightDp <= 0) heightDp = defaultH
 
-            // High-resolution base width of 1024, height strictly proportional to widget aspect ratio
-            val canvasW = 1024
-            val canvasH = ((1024f * heightDp.toFloat()) / widthDp.toFloat()).toInt().coerceIn(240, 2048)
-            return Pair(canvasW, canvasH)
+            return calculateCanvasDimensions(widthDp, heightDp, density)
+        }
+
+        private fun currentMinuteEpoch(): Long = System.currentTimeMillis() / 60_000L
+
+        private fun buildVisualSnapshot(
+            context: Context,
+            width: Int,
+            height: Int,
+            minuteEpoch: Long,
+            config: WidgetConfig,
+            event: UpcomingCalendarEvent,
+            weather: WeatherInfo
+        ): WidgetVisualSnapshot {
+            val nightMode = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+            return WidgetVisualSnapshot(
+                width = width,
+                height = height,
+                minuteEpoch = minuteEpoch,
+                timezoneId = TimeZone.getDefault().id,
+                config = config,
+                eventTitle = event.title,
+                minutesLeft = event.minutesUntilStart,
+                temp = weather.temperature,
+                condition = weather.condition,
+                isAllDay = event.isAllDay,
+                isTask = event.isTask,
+                hasEvent = event.hasEvent,
+                nightMode = nightMode
+            )
+        }
+
+        private fun pushWidgetIfNeeded(
+            context: Context,
+            appWidgetManager: AppWidgetManager,
+            appWidgetId: Int,
+            width: Int,
+            height: Int,
+            minuteEpoch: Long,
+            config: WidgetConfig,
+            event: UpcomingCalendarEvent,
+            weather: WeatherInfo,
+            force: Boolean
+        ): Boolean {
+            val snapshot = buildVisualSnapshot(
+                context = context,
+                width = width,
+                height = height,
+                minuteEpoch = minuteEpoch,
+                config = config,
+                event = event,
+                weather = weather
+            )
+            synchronized(pushLock) {
+                val nowElapsed = SystemClock.elapsedRealtime()
+                if (shouldSkipDuplicatePush(lastPushedByWidgetId[appWidgetId], snapshot, nowElapsed, force)) {
+                    return false
+                }
+                val views = buildRemoteViews(
+                    context = context,
+                    config = config,
+                    eventTitle = event.title,
+                    minutesLeft = event.minutesUntilStart,
+                    temp = weather.temperature,
+                    condition = weather.condition,
+                    canvasWidth = width,
+                    canvasHeight = height,
+                    isAllDay = event.isAllDay,
+                    isTask = event.isTask,
+                    hasEvent = event.hasEvent
+                )
+                appWidgetManager.updateAppWidget(appWidgetId, views)
+                lastPushedByWidgetId[appWidgetId] = LastPushedEntry(snapshot, SystemClock.elapsedRealtime())
+                return true
+            }
         }
 
         private fun buildRemoteViews(
@@ -148,10 +420,36 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
             isTask: Boolean = false,
             hasEvent: Boolean = true
         ): RemoteViews {
-            val bitmap = NothingClockRenderer.renderToBitmap(
+            val views = RemoteViews(context.packageName, R.layout.widget_nothing_clock)
+            val shouldShowCalendar = NothingClockRenderer.shouldShowCalendar(config, hasEvent)
+            val hasBackground = config.themePreset != ClockThemePreset.TRANSPARENT_FLOATING
+
+            if (hasBackground) {
+                val (bgW, bgH) = calculateBackgroundDimensions(canvasWidth, canvasHeight)
+                val bgBitmap = NothingClockRenderer.renderToBitmap(
+                    context = context,
+                    width = bgW,
+                    height = bgH,
+                    config = config,
+                    drawBackground = true,
+                    drawForeground = false
+                )
+                views.setViewVisibility(R.id.widget_background_image, View.VISIBLE)
+                views.setImageViewBitmap(R.id.widget_background_image, bgBitmap)
+            } else {
+                views.setViewVisibility(R.id.widget_background_image, View.GONE)
+            }
+
+            val (fgW, fgH) = calculateForegroundDimensions(
+                canvasWidth = canvasWidth,
+                canvasHeight = canvasHeight,
+                showCalendar = shouldShowCalendar,
+                hasBackground = hasBackground
+            )
+            val fgBitmap = NothingClockRenderer.renderToBitmap(
                 context = context,
-                width = canvasWidth,
-                height = canvasHeight,
+                width = fgW,
+                height = fgH,
                 config = config,
                 eventTitle = eventTitle,
                 minutesLeft = minutesLeft,
@@ -159,11 +457,19 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
                 condition = condition,
                 isAllDay = isAllDay,
                 isTask = isTask,
-                hasEvent = hasEvent
+                hasEvent = hasEvent,
+                drawBackground = false,
+                drawForeground = true
             )
-
-            val views = RemoteViews(context.packageName, R.layout.widget_nothing_clock)
-            views.setImageViewBitmap(R.id.widget_canvas_image, bitmap)
+            if (shouldUseLeftAlignedScale(canvasWidth, canvasHeight)) {
+                views.setViewVisibility(R.id.widget_canvas_image, View.VISIBLE)
+                views.setViewVisibility(R.id.widget_canvas_image_centered, View.GONE)
+                views.setImageViewBitmap(R.id.widget_canvas_image, fgBitmap)
+            } else {
+                views.setViewVisibility(R.id.widget_canvas_image, View.GONE)
+                views.setViewVisibility(R.id.widget_canvas_image_centered, View.VISIBLE)
+                views.setImageViewBitmap(R.id.widget_canvas_image_centered, fgBitmap)
+            }
 
             // 1. Clock hotspot -> open system clock
             val clockIntent = Intent(AlarmClock.ACTION_SHOW_ALARMS).apply {
@@ -205,7 +511,6 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val shouldShowCalendar = NothingClockRenderer.shouldShowCalendar(config, hasEvent)
             if (shouldShowCalendar) {
                 views.setViewVisibility(R.id.hotspot_container_calendar, View.VISIBLE)
                 views.setViewVisibility(R.id.hotspot_container_no_calendar, View.GONE)
@@ -258,6 +563,8 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
                 )
             }
 
+            val (safeW, safeH) = clampCanvasDimensions(canvasWidth, canvasHeight)
+
             return buildRemoteViews(
                 context = context,
                 config = config,
@@ -265,8 +572,8 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
                 minutesLeft = event.minutesUntilStart,
                 temp = config.tempCelsius,
                 condition = config.weatherCondition,
-                canvasWidth = canvasWidth,
-                canvasHeight = canvasHeight,
+                canvasWidth = safeW,
+                canvasHeight = safeH,
                 isAllDay = event.isAllDay,
                 isTask = event.isTask,
                 hasEvent = event.hasEvent
@@ -277,7 +584,9 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
             context: Context,
             appWidgetManager: AppWidgetManager,
             appWidgetId: Int,
-            options: Bundle? = null
+            options: Bundle? = null,
+            pendingResult: BroadcastReceiver.PendingResult? = null,
+            force: Boolean = true
         ) {
             val opt = options ?: appWidgetManager.getAppWidgetOptions(appWidgetId)
             val (w, h) = getWidgetDimensions(context, opt)
@@ -308,30 +617,34 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
                 )
             }
 
+            val initialMinuteEpoch = currentMinuteEpoch()
+
             // Fast synchronous render with cached data
             try {
-                val initialViews = buildRemoteViews(
+                pushWidgetIfNeeded(
                     context = context,
+                    appWidgetManager = appWidgetManager,
+                    appWidgetId = appWidgetId,
+                    width = w,
+                    height = h,
+                    minuteEpoch = initialMinuteEpoch,
                     config = config,
-                    eventTitle = initialCalendar.title,
-                    minutesLeft = initialCalendar.minutesUntilStart,
-                    temp = cachedWeather.temperature,
-                    condition = cachedWeather.condition,
-                    canvasWidth = w,
-                    canvasHeight = h,
-                    isAllDay = initialCalendar.isAllDay,
-                    isTask = initialCalendar.isTask,
-                    hasEvent = initialCalendar.hasEvent
+                    event = initialCalendar,
+                    weather = cachedWeather,
+                    force = force
                 )
-                appWidgetManager.updateAppWidget(appWidgetId, initialViews)
             } catch (e: Exception) {
                 android.util.Log.e("MicroNothingWidget", "Single fast render failed", e)
             }
 
-            // Background live update if live calendar, tasks, or weather enabled
-            if (useLiveCal || config.useLiveWeather || config.includeGoogleTasks) {
-                CoroutineScope(Dispatchers.IO).launch {
+            // Background live update if live calendar, tasks (when calendar shown), or weather enabled
+            if (useLiveCal || config.useLiveWeather) {
+                widgetScope.launch {
                     try {
+                        var lastEvent = initialCalendar
+                        var lastWeather = cachedWeather
+                        var lastMinute = initialMinuteEpoch
+
                         // Immediately query fresh device calendar events
                         val nextEvent = if (useLiveCal) {
                             try {
@@ -343,32 +656,46 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
                             initialCalendar
                         }
 
-                        // Immediate UI update if event differed from cache
-                        if (nextEvent != initialCalendar) {
-                            val intermediateViews = buildRemoteViews(
+                        // Immediate UI update only if event visually differed from what we just pushed
+                        val midMinute = currentMinuteEpoch()
+                        if (hasVisualContentChanged(lastEvent, nextEvent, lastWeather, cachedWeather, lastMinute, midMinute)) {
+                            pushWidgetIfNeeded(
                                 context = context,
+                                appWidgetManager = appWidgetManager,
+                                appWidgetId = appWidgetId,
+                                width = w,
+                                height = h,
+                                minuteEpoch = midMinute,
                                 config = config,
-                                eventTitle = nextEvent.title,
-                                minutesLeft = nextEvent.minutesUntilStart,
-                                temp = cachedWeather.temperature,
-                                condition = cachedWeather.condition,
-                                canvasWidth = w,
-                                canvasHeight = h,
-                                isAllDay = nextEvent.isAllDay,
-                                isTask = nextEvent.isTask,
-                                hasEvent = nextEvent.hasEvent
+                                event = nextEvent,
+                                weather = cachedWeather,
+                                force = false
                             )
-                            appWidgetManager.updateAppWidget(appWidgetId, intermediateViews)
+                            lastEvent = nextEvent
+                            lastMinute = midMinute
                         }
 
                         val tasksRepo = TasksRepository(context)
                         val shouldSyncTasks = config.includeGoogleTasks && tasksRepo.isConnected() &&
                             (tasksRepo.getCachedTasks().isEmpty() || System.currentTimeMillis() - tasksRepo.getLastSyncTime() >= 10 * 60 * 1000L)
-                        if (shouldSyncTasks) {
-                            try { tasksRepo.syncTasks() } catch (_: Exception) {}
-                        }
 
-                        val finalEvent = if (config.includeGoogleTasks && useLiveCal) {
+                        val weather = withTimeoutOrNull(BACKGROUND_FETCH_TIMEOUT_MS) {
+                            if (shouldSyncTasks) {
+                                try { tasksRepo.syncTasks() } catch (_: Exception) {}
+                            }
+                            if (config.useLiveWeather) {
+                                weatherRepo.fetchWeather(
+                                    isFahrenheit = isF,
+                                    refreshIntervalMinutes = config.weatherRefreshIntervalMinutes,
+                                    fallbackTemp = config.tempCelsius,
+                                    fallbackCondition = config.weatherCondition
+                                )
+                            } else {
+                                cachedWeather
+                            }
+                        } ?: cachedWeather
+
+                        val finalEvent = if (shouldSyncTasks && config.includeGoogleTasks && useLiveCal) {
                             try {
                                 calendarRepo.getNextUpcomingEvent(config.fallbackEventTitle, config.fallbackMinutes, config.includeGoogleTasks, config.useLiveCalendar)
                             } catch (_: Exception) {
@@ -378,35 +705,30 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
                             nextEvent
                         }
 
-                        val weather = if (config.useLiveWeather) {
-                            weatherRepo.fetchWeather(
-                                isFahrenheit = isF,
-                                refreshIntervalMinutes = config.weatherRefreshIntervalMinutes,
-                                fallbackTemp = config.tempCelsius,
-                                fallbackCondition = config.weatherCondition
+                        // Only push final RemoteViews if content or minute actually changed
+                        val finalMinute = currentMinuteEpoch()
+                        if (hasVisualContentChanged(lastEvent, finalEvent, lastWeather, weather, lastMinute, finalMinute)) {
+                            pushWidgetIfNeeded(
+                                context = context,
+                                appWidgetManager = appWidgetManager,
+                                appWidgetId = appWidgetId,
+                                width = w,
+                                height = h,
+                                minuteEpoch = finalMinute,
+                                config = config,
+                                event = finalEvent,
+                                weather = weather,
+                                force = false
                             )
-                        } else {
-                            cachedWeather
                         }
-
-                        val liveViews = buildRemoteViews(
-                            context = context,
-                            config = config,
-                            eventTitle = finalEvent.title,
-                            minutesLeft = finalEvent.minutesUntilStart,
-                            temp = weather.temperature,
-                            condition = weather.condition,
-                            canvasWidth = w,
-                            canvasHeight = h,
-                            isAllDay = finalEvent.isAllDay,
-                            isTask = finalEvent.isTask,
-                            hasEvent = finalEvent.hasEvent
-                        )
-                        appWidgetManager.updateAppWidget(appWidgetId, liveViews)
                     } catch (e: Exception) {
                         android.util.Log.e("MicroNothingWidget", "Single live update failed", e)
+                    } finally {
+                        pendingResult?.finish()
                     }
                 }
+            } else {
+                pendingResult?.finish()
             }
         }
 
@@ -414,7 +736,8 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
             context: Context,
             appWidgetManager: AppWidgetManager,
             appWidgetIds: IntArray,
-            pendingResult: BroadcastReceiver.PendingResult? = null
+            pendingResult: BroadcastReceiver.PendingResult? = null,
+            force: Boolean = true
         ) {
             if (appWidgetIds.isEmpty()) {
                 pendingResult?.finish()
@@ -447,34 +770,38 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
                 )
             }
 
+            val initialMinuteEpoch = currentMinuteEpoch()
+
             // 1. Fast immediate synchronous render per widget dimension
             for (id in appWidgetIds) {
                 val opt = appWidgetManager.getAppWidgetOptions(id)
                 val (w, h) = getWidgetDimensions(context, opt)
                 try {
-                    val initialViews = buildRemoteViews(
+                    pushWidgetIfNeeded(
                         context = context,
+                        appWidgetManager = appWidgetManager,
+                        appWidgetId = id,
+                        width = w,
+                        height = h,
+                        minuteEpoch = initialMinuteEpoch,
                         config = config,
-                        eventTitle = initialCalendar.title,
-                        minutesLeft = initialCalendar.minutesUntilStart,
-                        temp = cachedWeather.temperature,
-                        condition = cachedWeather.condition,
-                        canvasWidth = w,
-                        canvasHeight = h,
-                        isAllDay = initialCalendar.isAllDay,
-                        isTask = initialCalendar.isTask,
-                        hasEvent = initialCalendar.hasEvent
+                        event = initialCalendar,
+                        weather = cachedWeather,
+                        force = force
                     )
-                    appWidgetManager.updateAppWidget(id, initialViews)
                 } catch (e: Exception) {
                     android.util.Log.e("MicroNothingWidget", "Fast render failed for widget $id", e)
                 }
             }
 
             // 2. Background update for live calendar and/or live weather
-            if (useLiveCal || config.useLiveWeather || config.includeGoogleTasks) {
-                CoroutineScope(Dispatchers.IO).launch {
+            if (useLiveCal || config.useLiveWeather) {
+                widgetScope.launch {
                     try {
+                        var lastEvent = initialCalendar
+                        var lastWeather = cachedWeather
+                        var lastMinute = initialMinuteEpoch
+
                         // Immediately query fresh device calendar events
                         val nextEvent = if (useLiveCal) {
                             try {
@@ -486,36 +813,50 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
                             initialCalendar
                         }
 
-                        // Immediate UI update if event differed from cache
-                        if (nextEvent != initialCalendar) {
+                        // Immediate UI update only if event visually differed from what we just pushed
+                        val midMinute = currentMinuteEpoch()
+                        if (hasVisualContentChanged(lastEvent, nextEvent, lastWeather, cachedWeather, lastMinute, midMinute)) {
                             for (appWidgetId in appWidgetIds) {
                                 val opt = appWidgetManager.getAppWidgetOptions(appWidgetId)
                                 val (w, h) = getWidgetDimensions(context, opt)
-                                val intermediateViews = buildRemoteViews(
+                                pushWidgetIfNeeded(
                                     context = context,
+                                    appWidgetManager = appWidgetManager,
+                                    appWidgetId = appWidgetId,
+                                    width = w,
+                                    height = h,
+                                    minuteEpoch = midMinute,
                                     config = config,
-                                    eventTitle = nextEvent.title,
-                                    minutesLeft = nextEvent.minutesUntilStart,
-                                    temp = cachedWeather.temperature,
-                                    condition = cachedWeather.condition,
-                                    canvasWidth = w,
-                                    canvasHeight = h,
-                                    isAllDay = nextEvent.isAllDay,
-                                    isTask = nextEvent.isTask,
-                                    hasEvent = nextEvent.hasEvent
+                                    event = nextEvent,
+                                    weather = cachedWeather,
+                                    force = false
                                 )
-                                appWidgetManager.updateAppWidget(appWidgetId, intermediateViews)
                             }
+                            lastEvent = nextEvent
+                            lastMinute = midMinute
                         }
 
                         val tasksRepo = TasksRepository(context)
                         val shouldSyncTasks = config.includeGoogleTasks && tasksRepo.isConnected() &&
                             (tasksRepo.getCachedTasks().isEmpty() || System.currentTimeMillis() - tasksRepo.getLastSyncTime() >= 10 * 60 * 1000L)
-                        if (shouldSyncTasks) {
-                            try { tasksRepo.syncTasks() } catch (_: Exception) {}
-                        }
 
-                        val finalEvent = if (config.includeGoogleTasks && useLiveCal) {
+                        val weather = withTimeoutOrNull(BACKGROUND_FETCH_TIMEOUT_MS) {
+                            if (shouldSyncTasks) {
+                                try { tasksRepo.syncTasks() } catch (_: Exception) {}
+                            }
+                            if (config.useLiveWeather) {
+                                weatherRepo.fetchWeather(
+                                    isFahrenheit = isF,
+                                    refreshIntervalMinutes = config.weatherRefreshIntervalMinutes,
+                                    fallbackTemp = config.tempCelsius,
+                                    fallbackCondition = config.weatherCondition
+                                )
+                            } else {
+                                cachedWeather
+                            }
+                        } ?: cachedWeather
+
+                        val finalEvent = if (shouldSyncTasks && config.includeGoogleTasks && useLiveCal) {
                             try {
                                 calendarRepo.getNextUpcomingEvent(config.fallbackEventTitle, config.fallbackMinutes, config.includeGoogleTasks, config.useLiveCalendar)
                             } catch (_: Exception) {
@@ -525,34 +866,25 @@ class NothingClockWidgetProvider : AppWidgetProvider() {
                             nextEvent
                         }
 
-                        val weather = if (config.useLiveWeather) {
-                            weatherRepo.fetchWeather(
-                                isFahrenheit = isF,
-                                refreshIntervalMinutes = config.weatherRefreshIntervalMinutes,
-                                fallbackTemp = config.tempCelsius,
-                                fallbackCondition = config.weatherCondition
-                            )
-                        } else {
-                            cachedWeather
-                        }
-
-                        for (appWidgetId in appWidgetIds) {
-                            val opt = appWidgetManager.getAppWidgetOptions(appWidgetId)
-                            val (w, h) = getWidgetDimensions(context, opt)
-                            val liveViews = buildRemoteViews(
-                                context = context,
-                                config = config,
-                                eventTitle = finalEvent.title,
-                                minutesLeft = finalEvent.minutesUntilStart,
-                                temp = weather.temperature,
-                                condition = weather.condition,
-                                canvasWidth = w,
-                                canvasHeight = h,
-                                isAllDay = finalEvent.isAllDay,
-                                isTask = finalEvent.isTask,
-                                hasEvent = finalEvent.hasEvent
-                            )
-                            appWidgetManager.updateAppWidget(appWidgetId, liveViews)
+                        // Only push final RemoteViews if event, weather, or minute actually changed
+                        val finalMinute = currentMinuteEpoch()
+                        if (hasVisualContentChanged(lastEvent, finalEvent, lastWeather, weather, lastMinute, finalMinute)) {
+                            for (appWidgetId in appWidgetIds) {
+                                val opt = appWidgetManager.getAppWidgetOptions(appWidgetId)
+                                val (w, h) = getWidgetDimensions(context, opt)
+                                pushWidgetIfNeeded(
+                                    context = context,
+                                    appWidgetManager = appWidgetManager,
+                                    appWidgetId = appWidgetId,
+                                    width = w,
+                                    height = h,
+                                    minuteEpoch = finalMinute,
+                                    config = config,
+                                    event = finalEvent,
+                                    weather = weather,
+                                    force = false
+                                )
+                            }
                         }
                     } catch (e: Exception) {
                         android.util.Log.e("MicroNothingWidget", "Live background update failed", e)

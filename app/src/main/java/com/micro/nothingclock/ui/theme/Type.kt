@@ -8,6 +8,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.micro.nothingclock.R
 
+val Ndot57CapsFamily = FontFamily(
+    Font(R.font.ndot57_caps_regular, FontWeight.Normal)
+)
+
+val NothingSansFamily = FontFamily(
+    Font(R.font.inter_light, FontWeight.Light),
+    Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium),
+    Font(R.font.inter_medium, FontWeight.SemiBold),
+    Font(R.font.inter_medium, FontWeight.Bold)
+)
+
 val GeistMonoFamily = FontFamily(
     Font(R.font.geist_mono_regular, FontWeight.Light),
     Font(R.font.geist_mono_regular, FontWeight.Normal),
@@ -18,66 +30,67 @@ val GeistMonoFamily = FontFamily(
 
 val NothingTypography = Typography(
     headlineMedium = TextStyle(
-        fontFamily = GeistMonoFamily,
-        fontWeight = FontWeight.Bold,
+        fontFamily = Ndot57CapsFamily,
+        fontWeight = FontWeight.Normal,
         fontSize = 24.sp,
         letterSpacing = 1.sp
     ),
     headlineSmall = TextStyle(
-        fontFamily = GeistMonoFamily,
-        fontWeight = FontWeight.Bold,
+        fontFamily = NothingSansFamily,
+        fontWeight = FontWeight.Medium,
         fontSize = 20.sp,
-        letterSpacing = 0.8.sp
+        letterSpacing = (-0.2).sp
     ),
     titleLarge = TextStyle(
-        fontFamily = GeistMonoFamily,
-        fontWeight = FontWeight.Bold,
+        fontFamily = NothingSansFamily,
+        fontWeight = FontWeight.Medium,
         fontSize = 18.sp,
-        letterSpacing = 0.8.sp
+        letterSpacing = (-0.2).sp
     ),
     titleMedium = TextStyle(
-        fontFamily = GeistMonoFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 15.sp,
-        letterSpacing = 0.5.sp
-    ),
-    titleSmall = TextStyle(
-        fontFamily = GeistMonoFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
-        letterSpacing = 0.4.sp
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = GeistMonoFamily,
-        fontWeight = FontWeight.Normal,
+        fontFamily = NothingSansFamily,
+        fontWeight = FontWeight.Medium,
         fontSize = 15.sp
     ),
-    bodyMedium = TextStyle(
-        fontFamily = GeistMonoFamily,
+    titleSmall = TextStyle(
+        fontFamily = NothingSansFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 14.sp
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = NothingSansFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.sp
+        fontSize = 15.sp,
+        lineHeight = 22.sp
+    ),
+    bodyMedium = TextStyle(
+        fontFamily = NothingSansFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 14.sp,
+        lineHeight = 20.sp
     ),
     bodySmall = TextStyle(
-        fontFamily = GeistMonoFamily,
+        fontFamily = NothingSansFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 12.sp
+        fontSize = 12.sp,
+        lineHeight = 17.sp
     ),
     labelLarge = TextStyle(
-        fontFamily = GeistMonoFamily,
-        fontWeight = FontWeight.Bold,
+        fontFamily = NothingSansFamily,
+        fontWeight = FontWeight.Medium,
         fontSize = 13.sp,
-        letterSpacing = 0.6.sp
+        letterSpacing = 0.2.sp
     ),
     labelMedium = TextStyle(
         fontFamily = GeistMonoFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
-        letterSpacing = 0.5.sp
+        letterSpacing = 0.8.sp
     ),
     labelSmall = TextStyle(
         fontFamily = GeistMonoFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 10.sp,
-        letterSpacing = 0.4.sp
+        letterSpacing = 0.6.sp
     )
 )
